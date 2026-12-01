@@ -21,6 +21,7 @@ parallel    = 2        # recettes structurées en parallèle (OLLAMA_NUM_PARALLE
 max_attempts = 3       # essais de correction par recette
 structure_prompt = "v3"  # prompts/structure.v3.md (multilingue)
 translate_prompt = "v1"  # prompts/translate.v1.md
+annotate_prompt  = "v1"  # prompts/annotate.v1.md (rôle de chaque ingrédient, techniques)
 
 [translation]
 # "structure" : le prompt structure rédige directement en français (1 appel LLM) ;
@@ -40,6 +41,13 @@ split_by = "country"        # une base multi-pays a un quota par pays ; "none" p
 [publish]
 min_quality = 0.4
 pantry_file = "data/pantry.default.toml"
+
+[substitutes]
+# Alternatives d'ingrédients (décisions D12 à D15).
+enabled = true              # le dé propose des adaptations (désactivable : roll --no-substitutes)
+min_confidence = 0.6        # confiance minimale d'une adaptation utilisée par le dé
+max_per_recipe = 2          # au-delà, ce n'est plus la même recette
+rules_dir = "data/substitutions"   # règles versionnées (base.toml, llm-reviewed.toml)
 
 # ---------------------------------------------------------------- sources
 

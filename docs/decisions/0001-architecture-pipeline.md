@@ -28,12 +28,12 @@ Contraintes :
 Option **C**, avec SQLite pour l'état et un stockage de blobs adressés par contenu, le tout derrière un trait pour pouvoir passer à PostgreSQL.
 
 ```
- discover ─▶ fetch ─▶ extract ─▶ select ─▶ translate ─▶ structure ─▶ render ─▶ resolve ─▶ publish
- (source)   (http)   (adapter)  (quota D10) (fr: no-op)    (LLM)    (cooklang)  (dico)  (catalogue)
-              │          │          │           │             │           │         │         │
-              ▼          ▼          ▼           ▼             ▼           ▼         ▼         ▼
-        RawDocument Extraction  (barrière) ExtractedRecipe Structured  Rendered  Resolved  PublishReceipt
-            └───── étapes peu coûteuses ─────┘└──────────── étapes coûteuses (sélection seule) ─────────────┘
+ discover ─▶ fetch ─▶ extract ─▶ select ─▶ translate ─▶ structure ─▶ annotate ─▶ render ─▶ resolve ─▶ publish
+ (source)   (http)   (adapter)  (quota D10) (fr: no-op)    (LLM)    (LLM : rôles) (cooklang)  (dico)  (catalogue)
+              │          │          │           │             │           │           │         │         │
+              ▼          ▼          ▼           ▼             ▼           ▼           ▼         ▼         ▼
+        RawDocument Extraction  (barrière) ExtractedRecipe Structured  Annotated   Rendered  Resolved  PublishReceipt
+            └───── étapes peu coûteuses ─────┘└──────────────── étapes coûteuses (sélection seule) ─────────────────┘
                       (contrats versionnés de popote-core, sérialisés en JSON)
 ```
 
@@ -51,7 +51,8 @@ Option **C**, avec SQLite pour l'état et un stockage de blobs adressés par con
 6. **La provenance voyage dans les contrats** (`Provenance` : source, identifiant externe, URL, licence, attribution, auteur, langue d'origine), de l'extraction jusqu'à la publication.
 7. **`select` est une barrière, pas une étape par item** (décision D10) : elle classe toutes les recettes extraites d'une base (par pays pour une base multi-pays) avec le meilleur signal disponible (note bayésienne, popularité, pages vues, sinon pré-score Rust) et ne laisse passer que les 2 000 premières. La sélection est « collante » : une recette retenue le reste. Une recette rejetée ou en échec en aval libère sa place, et `popote run` relance `select` jusqu'à ce que plus rien ne bouge. Les recettes hors quota sont en `skipped` et restent repêchables (`popote select --max 3000`).
 8. **Les adaptateurs de source n'appellent jamais le LLM.** Ils découvrent, téléchargent et extraient de façon déterministe, puis le LLM normalise. Un adaptateur sert une *famille* de sources (`mediawiki` multilingue, `sitemap` + schema.org avec option Wayback, `huggingface` via datasets-server, `metro`), configurée en TOML.
-9. **Le LLM ne produit jamais de Cooklang** : il renvoie un JSON (`StructuredRecipe`) dont les étapes référencent les ingrédients par id. `popote-core` valide ce JSON, applique des **réparations déterministes** (ingrédient cité par son nom → lien, oubli → étape de mise en place), génère le `.cook` puis le **relit avec le parseur officiel**. Les erreurs restantes sont renvoyées au LLM pour correction (3 essais).
+9. **`annotate` est une étape LLM courte et séparée** (Phase 8) : elle donne le rôle de chaque ingrédient (liant, sucrant, structure…) et les techniques de la recette (caramel, pâte feuilletée…). Séparée de `structure`, elle s'ajoute au catalogue existant sans relancer la structuration, et un `ingredients rebuild` (étape `resolve`) ne la relance pas.
+10. **Le LLM ne produit jamais de Cooklang** : il renvoie un JSON (`StructuredRecipe`) dont les étapes référencent les ingrédients par id. `popote-core` valide ce JSON, applique des **réparations déterministes** (ingrédient cité par son nom → lien, oubli → étape de mise en place), génère le `.cook` puis le **relit avec le parseur officiel**. Les erreurs restantes sont renvoyées au LLM pour correction (3 essais).
 
 ### Découpage en crates
 
@@ -62,7 +63,7 @@ Option **C**, avec SQLite pour l'état et un stockage de blobs adressés par con
 | `popote-catalog` | Base publiée : dictionnaire, recettes, FTS, doublons, export | core |
 | `popote-sources` | Trait `Source` + adaptateurs + HTTP poli (User-Agent, débit par hôte, relances) | core |
 | `popote-llm` | Client LLM JSON (dialectes `ollama` et `openai`) | — |
-| `popote-pipeline` | Trait `Stage`, les 7 étapes par item, la barrière `select`, découverte, workers | toutes les précédentes |
+| `popote-pipeline` | Trait `Stage`, les 8 étapes par item, la barrière `select`, découverte, workers, traitements du dictionnaire (classement, allergènes, propositions de remplacements) | toutes les précédentes |
 | `popote-collector` | Binaire `popote` (CLI) | toutes |
 
 ### Passage à l'échelle

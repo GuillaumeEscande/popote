@@ -1,8 +1,8 @@
 //! The processing pipeline: independent stages connected by a job queue.
 //!
 //! ```text
-//!  discover ─▶ fetch ─▶ extract ─▶ select ─▶ translate ─▶ structure ─▶ render ─▶ resolve ─▶ publish
-//!  (source)   (http)   (adapter)  (quota)   (fr: no-op)     (LLM)    (cooklang)  (dico)   (catalog)
+//!  discover ─▶ fetch ─▶ extract ─▶ select ─▶ translate ─▶ structure ─▶ annotate ─▶ render ─▶ resolve ─▶ publish
+//!  (source)   (http)   (adapter)  (quota)   (fr: no-op)     (LLM)     (LLM:rôles)  (cooklang)  (dico)   (catalog)
 //! ```
 //!
 //! Each [`Stage`] reads the latest `ok` artifact of its upstream stage, writes
@@ -11,7 +11,9 @@
 //! alone (`popote stage run structure`), on another machine, or be re-run
 //! after a version bump (`popote stage requeue structure`).
 
+pub mod allergens;
 pub mod classify;
+pub mod propose;
 mod discover;
 mod runner;
 pub mod select;
@@ -39,6 +41,7 @@ pub const STAGES: &[&str] = &[
     "select",
     "translate",
     "structure",
+    "annotate",
     "render",
     "resolve",
     "publish",
@@ -85,6 +88,8 @@ pub struct Settings {
     pub prompts_dir: PathBuf,
     pub structure_prompt: String,
     pub translate_prompt: String,
+    /// Prompt of the `annotate` stage (roles, techniques).
+    pub annotate_prompt: String,
     pub translator: Translator,
     pub llm_parallel: usize,
     pub llm_max_attempts: u32,

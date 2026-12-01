@@ -94,9 +94,11 @@ impl Source for MemorySource {
     }
 }
 
-/// Fake LLM: builds a valid structured recipe from the title it receives.
+/// Fake LLM: builds a valid structured recipe from the title it receives,
+/// or annotates it (roles, techniques) when called by `annotate`.
 struct FakeLlm {
     calls: Arc<AtomicUsize>,
+    annotations: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -106,6 +108,20 @@ impl LlmClient for FakeLlm {
     }
 
     async fn complete_json(&self, messages: &[Message], _: &Value) -> Result<JsonResponse> {
+        if messages[0].content.starts_with("ANNOTATE") {
+            self.annotations.fetch_add(1, Ordering::SeqCst);
+            let value = json!({
+                "techniques": ["sans cuisson"],
+                "roles": {"i1": "principal", "{i2}": "assaisonnement"}
+            });
+            return Ok(JsonResponse {
+                raw: value.to_string(),
+                value,
+                prompt_tokens: 5,
+                completion_tokens: 5,
+                duration: Duration::from_millis(1),
+            });
+        }
         self.calls.fetch_add(1, Ordering::SeqCst);
         let input: Value = serde_json::from_str(&messages[1].content)?;
         let title = input["titre"].as_str().unwrap_or_default();
@@ -138,9 +154,20 @@ impl LlmClient for FakeLlm {
 }
 
 fn context(dir: &PathBuf, calls: Arc<AtomicUsize>, prompt: &str, max: usize) -> Arc<Context> {
+    context_with(dir, calls, Arc::new(AtomicUsize::new(0)), prompt, max)
+}
+
+fn context_with(
+    dir: &PathBuf,
+    calls: Arc<AtomicUsize>,
+    annotations: Arc<AtomicUsize>,
+    prompt: &str,
+    max: usize,
+) -> Arc<Context> {
     std::fs::create_dir_all(dir.join("prompts")).unwrap();
     std::fs::write(dir.join("prompts/structure.v1.md"), prompt).unwrap();
     std::fs::write(dir.join("prompts/translate.v1.md"), "traduire").unwrap();
+    std::fs::write(dir.join("prompts/annotate.v1.md"), "ANNOTATE roles").unwrap();
     let config: SourceConfig = serde_json::from_value(json!({
         "name": "memory", "adapter": "memory", "lang": "fr", "license": "CC0"
     }))
@@ -166,12 +193,13 @@ fn context(dir: &PathBuf, calls: Arc<AtomicUsize>, prompt: &str, max: usize) -> 
             })
             .unwrap(),
         ),
-        llm: Some(Arc::new(FakeLlm { calls })),
+        llm: Some(Arc::new(FakeLlm { calls, annotations })),
         sources,
         settings: Settings {
             prompts_dir: dir.join("prompts"),
             structure_prompt: "v1".into(),
             translate_prompt: "v1".into(),
+            annotate_prompt: "v1".into(),
             translator: Translator::None,
             llm_parallel: 2,
             llm_max_attempts: 2,
@@ -191,7 +219,8 @@ async fn pipeline_selects_replaces_and_is_idempotent() {
 
     // Quota of 2: "a" and "b" are selected first; "b" is a duplicate of "a"
     // and gets rejected at publish, so "c" takes its slot.
-    let ctx = context(&dir, calls.clone(), "prompt v1", 2);
+    let annotations = Arc::new(AtomicUsize::new(0));
+    let ctx = context_with(&dir, calls.clone(), annotations.clone(), "prompt v1", 2);
     discover(&ctx, "memory", 10).await.unwrap();
     let report = run_pipeline(ctx.clone(), &opts).await.unwrap();
     let stats = ctx.catalog.stats().unwrap();
@@ -201,12 +230,20 @@ async fn pipeline_selects_replaces_and_is_idempotent() {
         "duplicate rejected: {report:?}"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 3);
-    assert!(
-        ctx.catalog
-            .recipe("poireaux-vinaigrette")
-            .unwrap()
-            .is_some()
-    );
+    // `annotate`: one short call per structured recipe; roles and
+    // techniques reach the catalog.
+    assert_eq!(annotations.load(Ordering::SeqCst), 3);
+    let r = ctx
+        .catalog
+        .recipe("poireaux-vinaigrette")
+        .unwrap()
+        .expect("published");
+    assert_eq!(r.techniques, vec!["sans_cuisson".to_string()]);
+    let leek = r.ingredients.iter().find(|i| i.id == "poireau").unwrap();
+    assert_eq!(leek.role.as_deref(), Some("principal"));
+    assert_eq!(leek.cook_names, vec!["poireaux".to_string()]);
+    let salt = r.ingredients.iter().find(|i| i.id == "sel").unwrap();
+    assert_eq!(salt.role.as_deref(), Some("assaisonnement"));
 
     // Second run: nothing to do, no LLM call.
     let report = run_pipeline(ctx.clone(), &opts).await.unwrap();
@@ -214,9 +251,10 @@ async fn pipeline_selects_replaces_and_is_idempotent() {
 
     // Explicit `requeue --rejected` bypasses idempotence: the duplicate is
     // really re-evaluated (and rejected again).
+    let publish = ctx.stage("publish").unwrap().version();
     let n = ctx
         .store
-        .requeue_outdated("publish", Some("resolve"), "publish@1", &["rejected"], None)
+        .requeue_outdated("publish", Some("resolve"), &publish, &["rejected"], None)
         .unwrap();
     assert_eq!(n, 1);
     let report = run_pipeline(ctx.clone(), &opts).await.unwrap();

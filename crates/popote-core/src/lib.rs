@@ -8,6 +8,7 @@ pub mod contracts;
 pub mod cook;
 pub mod roll;
 pub mod select;
+pub mod substitute;
 pub mod text;
 
 pub use contracts::*;

@@ -17,7 +17,47 @@ pub struct Config {
     #[serde(default)]
     pub select: Select,
     #[serde(default)]
+    pub substitutes: Substitutes,
+    #[serde(default)]
     pub sources: Vec<toml::Value>,
+}
+
+/// Phase 8: ingredient alternatives (decisions D12–D15).
+#[derive(Debug, Deserialize)]
+pub struct Substitutes {
+    /// The dice proposes adaptations (D15).
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Minimum confidence of an adaptation used by the dice.
+    #[serde(default = "min_confidence")]
+    pub min_confidence: f64,
+    /// At most this many adaptations per recipe in the dice.
+    #[serde(default = "two")]
+    pub max_per_recipe: usize,
+    /// Versioned rule files (`*.toml`), loaded by `popote substitutes load`.
+    #[serde(default = "rules_dir")]
+    pub rules_dir: PathBuf,
+}
+
+impl Default for Substitutes {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            min_confidence: min_confidence(),
+            max_per_recipe: 2,
+            rules_dir: rules_dir(),
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+fn min_confidence() -> f64 {
+    0.6
+}
+fn rules_dir() -> PathBuf {
+    "data/substitutions".into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,6 +80,8 @@ pub struct LlmSection {
     pub structure_prompt: String,
     #[serde(default = "v1")]
     pub translate_prompt: String,
+    #[serde(default = "v1")]
+    pub annotate_prompt: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +183,7 @@ impl Config {
             &mut cfg.paths.blobs,
             &mut cfg.paths.catalog,
             &mut cfg.paths.prompts,
+            &mut cfg.substitutes.rules_dir,
         ] {
             if p.is_relative() {
                 *p = base.join(&*p);

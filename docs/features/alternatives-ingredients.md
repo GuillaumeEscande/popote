@@ -1,6 +1,6 @@
 # Fonctionnalité : alternatives d'ingrédients
 
-- **Statut** : proposée, à réaliser dans un second temps (voir [Phase 8](../../README.md#10-plan-dimplémentation)).
+- **Statut** : étapes 8.1 à 8.5 réalisées dans le collecteur (CLI). L'appli mobile (8.6) et l'adaptation complète par le LLM (8.7) restent à faire. Voir [§10](#10-réalisation) pour les écarts avec ce plan.
 - **Prérequis** : un dictionnaire d'ingrédients propre (Phase 3 : ingrédients dédoublonnés, catégories, hiérarchie `parent_id`).
 
 ## 1. Le besoin
@@ -179,3 +179,44 @@ popote roll farine-de-ble oeuf --no-substitutes   # dé sans adaptations
 | D13 | Granularité du contexte | Rôle seul / rôle + type de plat / rôle + plat + technique | Rôle + type de plat d'abord ; techniques (caramel, feuilletage…) via `excluded_tags` |
 | D14 | Affichage | Simple suggestion / recette réécrite | Recette réécrite à l'affichage (fonction `adapt`), jamais stockée |
 | D15 | Place dans le tirage | Activé par défaut / sur demande | Activé par défaut avec un seuil de confiance ≥ 0,6 et 2 remplacements au maximum |
+
+## 10. Réalisation
+
+Ce qui a été construit, et en quoi cela diffère du plan ci-dessus.
+
+### Décisions prises
+
+- **D12** : règles manuelles versionnées dans `data/substitutions/base.toml` (124 règles) et propositions du LLM relues dans une **page web locale** (`popote substitutes review`). Chaque décision est écrite dans le catalogue et dans `data/substitutions/llm-reviewed.toml`, lui aussi versionné : la relecture survit à une reconstruction du catalogue (`popote substitutes load`).
+- **D13** : rôle + type de plat + techniques exclues.
+- **D14** : recette réécrite à l'affichage par `adapt`, jamais stockée.
+- **D15** : activé par défaut, confiance ≥ 0,6 et 2 remplacements au maximum, réglables dans `[substitutes]` de `popote.toml`.
+
+### Écarts avec le plan
+
+| Plan | Réalisé | Pourquoi |
+|---|---|---|
+| Rôle ajouté au prompt `structure` (v3 → v4) | Étape **`annotate`** dédiée, entre `structure` et `render`, avec un prompt court (`prompts/annotate.v1.md`) | Ajouter le rôle au schéma de `structure` aurait changé sa version et relancé toute la structuration (environ 8 h de LLM). L'étape dédiée coûte environ 4 s par recette, et un `ingredients rebuild` ne la relance pas. |
+| `excluded_tags` | `excluded_techniques`, liste fermée de 14 techniques détectées par `annotate` | Les tags libres des recettes sont trop hétérogènes. |
+| Une seule relecture | Les règles manuelles sont en lecture seule dans la page de relecture ; seules les propositions du LLM y sont modifiables | Une seule source de vérité par règle : le fichier TOML pour les manuelles, la page pour celles du LLM. |
+| Allergènes saisis | Union des allergènes **déduits du nom et de la catégorie** (règles Rust, `obvious_allergens`) et de ceux donnés par le LLM (`popote ingredients allergens`, prompt v2 : ce que l'ingrédient contient, pas les traces possibles) | Les allergènes d'un parent valent pour ses enfants (emmental → fromage → lait). Le prompt v1 demandait d'inclure en cas de doute : le chocolat noir devenait « lait » et l'huile neutre « soja », ce qui excluait presque tout le chocolat d'un régime sans lactose. |
+
+### Règles implicites de la hiérarchie
+
+Elles ne s'appliquent que lorsqu'on sait ce que l'utilisateur a (le dé, ou `show --have`) :
+
+- **variété** : la recette demande « lardon » et l'utilisateur a « lardon fumé », confiance 0,9 ;
+- **générique** : la recette demande « emmental » et l'utilisateur a « fromage », confiance 0,75 ;
+- **même famille** : la recette demande « emmental » et l'utilisateur a « comté », confiance 0,55, donc pas utilisée par le dé.
+
+Une règle posée sur un parent vaut pour ses enfants, avec une confiance de ×0,95 par niveau : `beurre → huile` sert aussi pour « beurre doux ». Une règle conditionnée à des rôles s'applique avec une confiance de ×0,85 si le rôle est inconnu, et une règle conditionnée à des plats avec ×0,9 si le type de plat est inconnu.
+
+### Modules
+
+| Module | Rôle |
+|---|---|
+| `popote-core::substitute` | `Knowledge`, `alternatives`, `adapt`, allergènes, régimes (fonctions pures, testées) |
+| `popote-core::roll` | Remplacements des ingrédients manquants, remplacements imposés par un régime, ingrédients facultatifs retirés |
+| `popote-pipeline::stages::Annotate` | Rôles et techniques (LLM) |
+| `popote-pipeline::{allergens, propose}` | Allergènes et propositions de règles, par lots d'ingrédients |
+| `popote-catalog::substitutions` | Table `substitutions`, chargement de `Knowledge`, sujets de proposition, allergènes |
+| `popote-collector::{subst, review}` | Commandes, fichiers TOML, page de relecture (axum, 127.0.0.1 seulement) |

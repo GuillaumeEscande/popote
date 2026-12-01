@@ -155,7 +155,20 @@ popote ingredients [--review] | ingredients merge <de> <vers> | ingredients ok <
 popote ingredients classify [-l 400]          # LLM : catégorie + parent générique (emmental → fromage)
 popote ingredients rebuild | ingredients prune  # re-rattache toutes les recettes (sans LLM) / purge les orphelins
 popote ingredients set fromage-blanc produit_laitier --root   # correction manuelle (ou --parent <id>)
-popote export --out popote-v42.db               # snapshot publiable pour l'API
+popote ingredients allergens                    # LLM : allergènes majeurs (en plus de ceux déduits du nom)
+popote export --out popote-v42.db               # snapshot publiable pour l'API (règles validées seulement)
+
+# Alternatives d'ingrédients (Phase 8)
+popote show <id> --without glucose,oeufs        # recette adaptée à l'affichage, jamais enregistrée
+popote show <id> --diet vegan [--have compote]  # régimes : sans-oeuf, sans-gluten, sans-lactose, vegetarien…
+popote roll oeufs farine --diet sans-lactose    # le dé remplace ce que le régime interdit
+popote roll chocolat oeufs --no-substitutes     # dé sans adaptations
+popote substitutes load                         # charge data/substitutions/*.toml (règles relues, versionnées)
+popote substitutes list [--from beurre] [--status proposed]
+popote substitutes add glucose sucre --roles sucrant --exclude caramel --confidence 0.85
+popote substitutes propose [-l 200]             # le LLM propose des règles pour les ingrédients fréquents
+popote substitutes review --open                # page web locale de relecture (valider / corriger / rejeter)
+popote substitutes stats                        # couverture des rôles, règles par statut
 ```
 
 Pas encore implémenté : `source analyze` (le LLM propose une config d'adaptateur) et `review` (TUI de revue). Démo : [`demo/prepare.sh`](demo/prepare.sh) puis [`demo/demo.sh`](demo/demo.sh).
@@ -612,11 +625,12 @@ Chaque phase se termine par un **livrable démontrable**. Les cases ⚖️ signa
 
 ### Phase 8 — Alternatives d'ingrédients (après une base d'ingrédients solide)
 Proposer des remplacements quand il manque un ingrédient (glucose → sucre, farine → courgette dans un gâteau…), dans le tirage comme sur la fiche recette. Spécification : [docs/features/alternatives-ingredients.md](docs/features/alternatives-ingredients.md).
-- [ ] Rôle de chaque ingrédient dans la recette (prompt `structure` v3, retraitement de nuit).
-- [ ] Table `substitutions` (ratio, rôles, contexte, confiance, conséquence) + ~100 règles manuelles.
-- [ ] `popote-core::substitute` (`alternatives`, `adapt`) + intégration au dé.
-- [ ] Règles proposées par le LLM puis relues (`popote substitutes propose/review`).
-- [ ] Allergènes et régimes (« sans œufs », « sans gluten »).
+- [x] Rôle de chaque ingrédient dans la recette : étape `annotate` dédiée (prompt court, ne relance pas `structure`).
+- [x] Table `substitutions` (ratio, rôles, plats, techniques exclues, confiance, conséquence) + 124 règles manuelles (`data/substitutions/base.toml`).
+- [x] `popote-core::substitute` (`alternatives`, `adapt`) + intégration au dé.
+- [x] Règles proposées par le LLM puis relues dans une page web locale (`popote substitutes propose/review`).
+- [x] Allergènes (14 allergènes majeurs : déduits du nom + LLM) et régimes (`--diet`).
+- [ ] Appli mobile : écran de remplacement, réglages (8.6) ; adaptation complète par le LLM (8.7).
 - **Livrable** : `popote roll` et l'appli proposent des adaptations fiables, affichées avec leurs conséquences.
 
 ---
@@ -636,10 +650,10 @@ Proposer des remplacements quand il manque un ingrédient (glucose → sucre, fa
 | D9 | Langue des identifiants | Code et schéma en anglais, contenu en français | Code en anglais, données en français | Phase 0 |
 | D10 | Volume par base | Tout prendre / plafond | ✅ **Décidé** : 2 000 recettes au plus par base (par pays pour une base multi-pays), les mieux notées | — |
 | D11 | Classement des bases sans note | Popularité / pré-score / tirage aléatoire | Popularité si disponible, sinon pré-score de qualité | Phase 2 |
-| D12 | Origine des règles d'alternatives | Manuelles / LLM + relecture / LLM seul | LLM + relecture humaine ([détail](docs/features/alternatives-ingredients.md#9-décisions-à-prendre)) | Phase 8 |
-| D13 | Contexte d'une alternative | Rôle seul / + type de plat / + technique | Rôle + type de plat, techniques exclues via tags | Phase 8 |
-| D14 | Affichage d'une recette adaptée | Suggestion / recette réécrite | Réécrite à l'affichage, jamais stockée | Phase 8 |
-| D15 | Alternatives dans le tirage | Par défaut / sur demande | Par défaut, confiance ≥ 0,6, 2 remplacements au maximum | Phase 8 |
+| D12 | Origine des règles d'alternatives | Manuelles / LLM + relecture / LLM seul | ✅ **Décidé** : règles manuelles versionnées + propositions du LLM relues dans une page web locale ; rien n'est publié sans validation | — |
+| D13 | Contexte d'une alternative | Rôle seul / + type de plat / + technique | ✅ **Décidé** : rôle (étape `annotate`) + type de plat ; techniques exclues | — |
+| D14 | Affichage d'une recette adaptée | Suggestion / recette réécrite | ✅ **Décidé** : réécrite à l'affichage (`adapt`), jamais stockée | — |
+| D15 | Alternatives dans le tirage | Par défaut / sur demande | ✅ **Décidé** : par défaut, confiance ≥ 0,6, 2 remplacements au maximum (`[substitutes]`) | — |
 
 Format conseillé pour les ADR (`docs/decisions/NNNN-titre.md`) : **Contexte → Options → Décision → Conséquences**.
 

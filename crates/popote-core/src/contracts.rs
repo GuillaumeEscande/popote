@@ -5,6 +5,7 @@
 //! extract    → Extraction (ExtractedRecipe | NotARecipe)
 //! translate  → ExtractedRecipe (in the target language)
 //! structure  → StructuredArtifact (LLM output, validated)
+//! annotate   → AnnotatedArtifact (role of each ingredient, techniques)
 //! render     → RenderedRecipe (Cooklang text, reparsed)
 //! resolve    → ResolvedRecipe (ingredients linked to the dictionary)
 //! publish    → PublishReceipt (row written in the catalog)
@@ -209,7 +210,7 @@ pub struct StructuredArtifact {
     pub llm: LlmTrace,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct LlmTrace {
     pub model: String,
     pub prompt_version: String,
@@ -222,6 +223,212 @@ pub struct LlmTrace {
     pub repairs: u32,
 }
 
+// ---------------------------------------------------------------- annotate
+
+/// What an ingredient does in *this* recipe: decides which substitutions
+/// make sense (glucose as a sweetener can become sugar, not as an
+/// anti-crystallizer in a caramel).
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// The heart of the dish (the leek of a leek soup, the chicken of a roast).
+    Principal,
+    /// Filling or topping (ham in a quiche, vegetables in a stir-fry).
+    Garniture,
+    /// Gives structure to a dough or batter (flour, starch).
+    Structure,
+    /// Binds (egg in a cake, egg in meatballs).
+    Liant,
+    /// Makes it rise (baking powder, yeast, whipped egg whites).
+    Levant,
+    /// Thickens a sauce or a cream (cornflour, flour in a roux).
+    Epaississant,
+    Sucrant,
+    /// Prevents crystallization (glucose, invert sugar in a caramel, sorbet).
+    AntiCristallisant,
+    MatiereGrasse,
+    Liquide,
+    Acidite,
+    /// Flavour: herbs, spices, aromatics, zest.
+    Arome,
+    /// Salt and pepper level.
+    Assaisonnement,
+    Decoration,
+    /// Cooking medium: frying oil, poaching water, greasing the mould.
+    Cuisson,
+}
+
+impl Role {
+    pub const ALL: &[Role] = &[
+        Role::Principal,
+        Role::Garniture,
+        Role::Structure,
+        Role::Liant,
+        Role::Levant,
+        Role::Epaississant,
+        Role::Sucrant,
+        Role::AntiCristallisant,
+        Role::MatiereGrasse,
+        Role::Liquide,
+        Role::Acidite,
+        Role::Arome,
+        Role::Assaisonnement,
+        Role::Decoration,
+        Role::Cuisson,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Role::Principal => "principal",
+            Role::Garniture => "garniture",
+            Role::Structure => "structure",
+            Role::Liant => "liant",
+            Role::Levant => "levant",
+            Role::Epaississant => "epaississant",
+            Role::Sucrant => "sucrant",
+            Role::AntiCristallisant => "anti_cristallisant",
+            Role::MatiereGrasse => "matiere_grasse",
+            Role::Liquide => "liquide",
+            Role::Acidite => "acidite",
+            Role::Arome => "arome",
+            Role::Assaisonnement => "assaisonnement",
+            Role::Decoration => "decoration",
+            Role::Cuisson => "cuisson",
+        }
+    }
+
+    /// Lenient parsing of what the model or a rule file writes.
+    pub fn parse(s: &str) -> Option<Role> {
+        let n = crate::text::normalize(s).replace([' ', '-'], "_");
+        let n = n.trim_matches('_');
+        Role::ALL.iter().copied().find(|r| r.as_str() == n).or(match n {
+            "base" | "ingredient_principal" | "proteine" => Some(Role::Principal),
+            "farce" | "accompagnement" | "topping" => Some(Role::Garniture),
+            "liaison" => Some(Role::Liant),
+            "levure" | "levee" | "agent_levant" => Some(Role::Levant),
+            "epaississement" | "texture" => Some(Role::Epaississant),
+            "sucre" | "edulcorant" => Some(Role::Sucrant),
+            "anticristallisant" | "anti_cristallisation" => Some(Role::AntiCristallisant),
+            "gras" | "graisse" | "corps_gras" => Some(Role::MatiereGrasse),
+            "mouillage" | "hydratation" => Some(Role::Liquide),
+            "acide" | "acidifiant" => Some(Role::Acidite),
+            "aromate" | "aromatique" | "epice" | "parfum" | "saveur" => Some(Role::Arome),
+            "assaisonner" | "sel" => Some(Role::Assaisonnement),
+            "deco" | "finition" => Some(Role::Decoration),
+            "friture" | "graissage" => Some(Role::Cuisson),
+            _ => None,
+        })
+    }
+}
+
+/// Techniques that make some substitutions impossible (no oil in a puff
+/// pastry, no sugar for glucose in a caramel).
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Technique {
+    /// Cake, biscuit, baked batter.
+    Patisserie,
+    PateBriseeSablee,
+    PateFeuilletee,
+    /// Yeast dough: bread, brioche, pizza.
+    PateLevee,
+    Caramel,
+    Confiserie,
+    GlaceSorbet,
+    MonteeEnNeige,
+    /// Mayonnaise, hollandaise, vinaigrette.
+    Emulsion,
+    Friture,
+    SansCuisson,
+    Conserve,
+    CuissonLongue,
+    SauceChaude,
+}
+
+impl Technique {
+    pub const ALL: &[Technique] = &[
+        Technique::Patisserie,
+        Technique::PateBriseeSablee,
+        Technique::PateFeuilletee,
+        Technique::PateLevee,
+        Technique::Caramel,
+        Technique::Confiserie,
+        Technique::GlaceSorbet,
+        Technique::MonteeEnNeige,
+        Technique::Emulsion,
+        Technique::Friture,
+        Technique::SansCuisson,
+        Technique::Conserve,
+        Technique::CuissonLongue,
+        Technique::SauceChaude,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Technique::Patisserie => "patisserie",
+            Technique::PateBriseeSablee => "pate_brisee_sablee",
+            Technique::PateFeuilletee => "pate_feuilletee",
+            Technique::PateLevee => "pate_levee",
+            Technique::Caramel => "caramel",
+            Technique::Confiserie => "confiserie",
+            Technique::GlaceSorbet => "glace_sorbet",
+            Technique::MonteeEnNeige => "montee_en_neige",
+            Technique::Emulsion => "emulsion",
+            Technique::Friture => "friture",
+            Technique::SansCuisson => "sans_cuisson",
+            Technique::Conserve => "conserve",
+            Technique::CuissonLongue => "cuisson_longue",
+            Technique::SauceChaude => "sauce_chaude",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Technique> {
+        let n = crate::text::normalize(s).replace([' ', '-'], "_");
+        let n = n.trim_matches('_');
+        Technique::ALL
+            .iter()
+            .copied()
+            .find(|t| t.as_str() == n)
+            .or(match n {
+                "gateau" | "biscuit" | "cuisson_au_four" | "four" => Some(Technique::Patisserie),
+                "pate_brisee" | "pate_sablee" | "pate_a_tarte" => Some(Technique::PateBriseeSablee),
+                "feuilletage" => Some(Technique::PateFeuilletee),
+                "pain" | "brioche" | "levee" | "pate_a_pain" => Some(Technique::PateLevee),
+                "glace" | "sorbet" => Some(Technique::GlaceSorbet),
+                "blancs_en_neige" | "meringue" => Some(Technique::MonteeEnNeige),
+                "mayonnaise" => Some(Technique::Emulsion),
+                "frit" | "beignet" => Some(Technique::Friture),
+                "cru" => Some(Technique::SansCuisson),
+                "confiture" | "bocal" | "conservation" => Some(Technique::Conserve),
+                "mijote" | "braise" => Some(Technique::CuissonLongue),
+                "sauce" => Some(Technique::SauceChaude),
+                _ => None,
+            })
+    }
+}
+
+/// Output of the `annotate` stage (LLM), carried down to the catalog.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Annotation {
+    pub techniques: Vec<Technique>,
+    /// Local ingredient id (i1…) → role. Ingredients the model could not
+    /// qualify are absent.
+    pub roles: std::collections::BTreeMap<String, Role>,
+    #[serde(default)]
+    pub llm: LlmTrace,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnnotatedArtifact {
+    pub provenance: Provenance,
+    pub recipe: StructuredRecipe,
+    pub annotation: Annotation,
+}
+
 // ---------------------------------------------------------------- render
 
 /// Output of the `render` stage: the Cooklang source of truth.
@@ -230,6 +437,8 @@ pub struct RenderedRecipe {
     pub provenance: Provenance,
     pub recipe: StructuredRecipe,
     pub cook: String,
+    #[serde(default)]
+    pub annotation: Option<Annotation>,
 }
 
 // ---------------------------------------------------------------- resolve
@@ -240,6 +449,8 @@ pub struct ResolvedRecipe {
     pub recipe: StructuredRecipe,
     pub cook: String,
     pub ingredients: Vec<ResolvedIngredient>,
+    #[serde(default)]
+    pub annotation: Option<Annotation>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -253,6 +464,8 @@ pub struct ResolvedIngredient {
     pub optional: bool,
     /// The ingredient did not exist and was created (flagged for review).
     pub created: bool,
+    #[serde(default)]
+    pub role: Option<Role>,
 }
 
 // ---------------------------------------------------------------- publish

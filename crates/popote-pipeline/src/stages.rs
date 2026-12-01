@@ -1,4 +1,4 @@
-//! The seven stages. Each one is a thin adapter between two contracts.
+//! The per-item stages. Each one is a thin adapter between two contracts.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -7,9 +7,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use async_trait::async_trait;
 use popote_catalog::{PublishIngredient, PublishInput};
 use popote_core::{
-    CONTRACT_VERSION, ExtractedRecipe, Extraction, LlmTrace, PublishReceipt, RawDocument,
-    RenderedRecipe, ResolvedIngredient, ResolvedRecipe, StructuredArtifact, StructuredRecipe,
-    TARGET_LANG, cook,
+    AnnotatedArtifact, Annotation, CONTRACT_VERSION, ExtractedRecipe, Extraction, LlmTrace,
+    PublishReceipt, RawDocument, RenderedRecipe, ResolvedIngredient, ResolvedRecipe, Role,
+    StructuredArtifact, StructuredRecipe, TARGET_LANG, Technique, cook,
 };
 use popote_llm::{Message, truncate};
 use popote_store::ItemRow;
@@ -20,11 +20,13 @@ use crate::{Context, Outcome, Stage, Translator};
 pub fn all(ctx: &Context) -> Result<Vec<Arc<dyn Stage>>> {
     let structure = Structure::new(ctx)?;
     let translate = Translate::new(ctx)?;
+    let annotate = Annotate::new(ctx);
     Ok(vec![
         Arc::new(Fetch),
         Arc::new(Extract),
         Arc::new(translate),
         Arc::new(structure),
+        Arc::new(annotate),
         Arc::new(Render),
         Arc::new(Resolve),
         Arc::new(Publish),
@@ -390,6 +392,169 @@ impl Stage for Structure {
     }
 }
 
+// ------------------------------------------------------------------ annotate
+
+/// Role of each ingredient and techniques of the recipe (Phase 8.1), in a
+/// separate, short LLM call: changing it never re-runs `structure`, and
+/// `ingredients rebuild` (resolve) never re-runs it either.
+struct Annotate {
+    prompt: String,
+    prompt_version: String,
+    model: String,
+    parallel: usize,
+    max_attempts: u32,
+}
+
+impl Annotate {
+    fn new(ctx: &Context) -> Self {
+        let s = &ctx.settings;
+        let path = s
+            .prompts_dir
+            .join(format!("annotate.{}.md", s.annotate_prompt));
+        let prompt = std::fs::read_to_string(&path).unwrap_or_default();
+        Self {
+            prompt_version: format!("{}-{}", s.annotate_prompt, fingerprint(&prompt)),
+            prompt,
+            model: ctx
+                .llm
+                .as_ref()
+                .map(|l| l.model().to_string())
+                .unwrap_or_default(),
+            parallel: s.llm_parallel,
+            max_attempts: s.llm_max_attempts.max(1),
+        }
+    }
+}
+
+/// What the model sees: the structured recipe, compact.
+fn annotate_input(r: &StructuredRecipe) -> Value {
+    json!({
+        "titre": r.titre,
+        "type_plat": r.type_plat,
+        "tags": r.tags,
+        "ingredients": r.ingredients.iter().map(|i| json!({
+            "id": i.id,
+            "texte": i.texte,
+            "quantite": i.quantite,
+            "unite": i.unite,
+        })).collect::<Vec<_>>(),
+        "etapes": r.etapes.iter().map(|e| e.texte.as_str()).collect::<Vec<_>>(),
+    })
+}
+
+/// Lenient reading of the answer; unknown labels are dropped.
+pub fn parse_annotation(v: &Value, ids: &[&str]) -> (Vec<Technique>, std::collections::BTreeMap<String, Role>) {
+    let mut techniques: Vec<Technique> = v["techniques"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_str().and_then(Technique::parse))
+        .collect();
+    techniques.sort();
+    techniques.dedup();
+    let mut roles = std::collections::BTreeMap::new();
+    let mut put = |id: &str, role: &Value| {
+        let id = id.trim().trim_matches(|c| c == '{' || c == '}');
+        if ids.contains(&id)
+            && let Some(r) = role.as_str().and_then(Role::parse)
+        {
+            roles.insert(id.to_string(), r);
+        }
+    };
+    match &v["roles"] {
+        Value::Object(map) => map.iter().for_each(|(k, r)| put(k, r)),
+        // [{"id": "i1", "role": "structure"}, …]
+        Value::Array(list) => list.iter().for_each(|it| {
+            if let Some(id) = it["id"].as_str() {
+                put(id, &it["role"]);
+            }
+        }),
+        _ => {}
+    }
+    (techniques, roles)
+}
+
+#[async_trait]
+impl Stage for Annotate {
+    fn name(&self) -> &'static str {
+        "annotate"
+    }
+    fn version(&self) -> String {
+        format!("annotate@{}:{}", self.prompt_version, self.model)
+    }
+    fn concurrency(&self) -> usize {
+        self.parallel
+    }
+    fn max_attempts(&self) -> u32 {
+        2
+    }
+    async fn run(&self, ctx: &Context, _item: &ItemRow, input: &[u8]) -> Result<Outcome> {
+        if self.prompt.is_empty() {
+            bail!("missing prompt annotate.{}.md", ctx.settings.annotate_prompt);
+        }
+        let s: StructuredArtifact = read(input, "StructuredArtifact")?;
+        let ids: Vec<&str> = s.recipe.ingredients.iter().map(|i| i.id.as_str()).collect();
+        let llm = ctx.llm()?;
+        let mut messages = vec![
+            Message::system(&self.prompt),
+            Message::user(annotate_input(&s.recipe).to_string()),
+        ];
+        let mut trace = LlmTrace {
+            model: self.model.clone(),
+            prompt_version: self.prompt_version.clone(),
+            ..Default::default()
+        };
+        let mut best: Option<(Vec<Technique>, std::collections::BTreeMap<String, Role>)> = None;
+        for attempt in 1..=self.max_attempts {
+            trace.attempts = attempt;
+            let resp = match llm.complete_json(&messages, &json!({"type": "object"})).await {
+                Ok(r) => r,
+                Err(e) if attempt < self.max_attempts => {
+                    tracing::debug!(attempt, "annotate: {e:#}");
+                    continue;
+                }
+                Err(e) if best.is_some() => {
+                    tracing::debug!("annotate: {e:#}");
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
+            trace.prompt_tokens += resp.prompt_tokens;
+            trace.completion_tokens += resp.completion_tokens;
+            trace.duration_ms += resp.duration.as_millis() as u64;
+            let (techniques, roles) = parse_annotation(&resp.value, &ids);
+            let missing: Vec<&str> = ids
+                .iter()
+                .copied()
+                .filter(|i| !roles.contains_key(*i))
+                .collect();
+            if best.as_ref().is_none_or(|(_, b)| roles.len() > b.len()) {
+                best = Some((techniques, roles));
+            }
+            if missing.is_empty() {
+                break;
+            }
+            messages.push(Message::assistant(resp.raw));
+            messages.push(Message::user(format!(
+                "Il manque un rôle valide pour : {}. Renvoie l'objet JSON complet, avec un rôle de la liste pour chaque ingrédient.",
+                missing.join(", ")
+            )));
+        }
+        // A partial answer is kept: a missing role only makes fewer
+        // substitutions possible, it never blocks the recipe.
+        let (techniques, roles) = best.unwrap_or_default();
+        ok_json(&AnnotatedArtifact {
+            provenance: s.provenance,
+            recipe: s.recipe,
+            annotation: Annotation {
+                techniques,
+                roles,
+                llm: trace,
+            },
+        })
+    }
+}
+
 // ------------------------------------------------------------------ render
 
 struct Render;
@@ -401,7 +566,8 @@ impl Stage for Render {
     }
     fn version(&self) -> String {
         // v2: container phrases and alternatives removed from names.
-        format!("render@2.c{CONTRACT_VERSION}")
+        // v3: reads the `annotate` output and carries the annotation.
+        format!("render@3.c{CONTRACT_VERSION}")
     }
     fn concurrency(&self) -> usize {
         8
@@ -410,13 +576,14 @@ impl Stage for Render {
         1
     }
     async fn run(&self, _ctx: &Context, _item: &ItemRow, input: &[u8]) -> Result<Outcome> {
-        let s: StructuredArtifact = read(input, "StructuredArtifact")?;
+        let s: AnnotatedArtifact = read(input, "AnnotatedArtifact")?;
         let cook = cook::render(&s.recipe, &s.provenance)
             .map_err(|errs| anyhow!("invalid recipe: {}", errs.join("; ")))?;
         ok_json(&RenderedRecipe {
             provenance: s.provenance,
             recipe: s.recipe,
             cook,
+            annotation: Some(s.annotation),
         })
     }
 }
@@ -433,7 +600,8 @@ impl Stage for Resolve {
     fn version(&self) -> String {
         // v2: preparation words stripped from ingredient keys.
         // v3: singular identifiers.
-        "resolve@3".into()
+        // v4: carries roles and techniques.
+        "resolve@4".into()
     }
     fn concurrency(&self) -> usize {
         1 // dictionary writes are serialized
@@ -452,6 +620,10 @@ impl Stage for Resolve {
                 unit: ing.unite.clone(),
                 optional: ing.optionnel,
                 created,
+                role: r
+                    .annotation
+                    .as_ref()
+                    .and_then(|a| a.roles.get(&ing.id).copied()),
             });
         }
         ok_json(&ResolvedRecipe {
@@ -459,6 +631,7 @@ impl Stage for Resolve {
             recipe: r.recipe,
             cook: r.cook,
             ingredients,
+            annotation: r.annotation,
         })
     }
 }
@@ -500,7 +673,8 @@ impl Stage for Publish {
         "publish"
     }
     fn version(&self) -> String {
-        "publish@1".into()
+        // v2: roles, techniques and `.cook` names (Phase 8).
+        "publish@2".into()
     }
     fn concurrency(&self) -> usize {
         1
@@ -523,11 +697,11 @@ impl Stage for Publish {
         {
             return Ok(Outcome::Reject(format!("doublon de `{dup}`")));
         }
-        let names: std::collections::HashMap<&str, &str> = r
+        let by_local: std::collections::HashMap<&str, &popote_core::StructuredIngredient> = r
             .recipe
             .ingredients
             .iter()
-            .map(|i| (i.id.as_str(), i.canonique.as_str()))
+            .map(|i| (i.id.as_str(), i))
             .collect();
         let enum_str = |v: Value| v.as_str().unwrap_or_default().to_string();
         let input = PublishInput {
@@ -547,15 +721,25 @@ impl Stage for Publish {
             license: r.provenance.license.clone(),
             attribution: r.provenance.attribution.clone(),
             tags: r.recipe.tags.clone(),
+            techniques: r
+                .annotation
+                .as_ref()
+                .map(|a| a.techniques.iter().map(|t| t.as_str().to_string()).collect())
+                .unwrap_or_default(),
             ingredients: r
                 .ingredients
                 .iter()
-                .map(|i| PublishIngredient {
-                    ingredient_id: i.ingredient_id.clone(),
-                    name: names.get(i.local_id.as_str()).unwrap_or(&"").to_string(),
-                    quantity: i.quantity,
-                    unit: i.unit.clone(),
-                    optional: i.optional,
+                .map(|i| {
+                    let src = by_local.get(i.local_id.as_str());
+                    PublishIngredient {
+                        ingredient_id: i.ingredient_id.clone(),
+                        name: src.map(|s| s.canonique.clone()).unwrap_or_default(),
+                        quantity: i.quantity,
+                        unit: i.unit.clone(),
+                        optional: i.optional,
+                        role: i.role.map(|r| r.as_str().to_string()),
+                        cook_name: src.map(|s| cook::display_name(s)),
+                    }
                 })
                 .collect(),
         };

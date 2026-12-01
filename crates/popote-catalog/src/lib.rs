@@ -10,6 +10,10 @@ use anyhow::{Context, Result};
 use popote_core::text::{ingredient_key, normalize, singularize_fr, slugify};
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod substitutions;
+
+pub use substitutions::{ProposalSubject, RuleFilter, RuleRow, RuleStatus};
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -63,6 +67,30 @@ CREATE TABLE IF NOT EXISTS recipe_tags (
   recipe_id TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (recipe_id, tag)
 );
 
+-- Phase 8: ingredient alternatives. Only `approved` rules reach the snapshot.
+CREATE TABLE IF NOT EXISTS substitutions (
+  id                  INTEGER PRIMARY KEY,
+  from_id             TEXT NOT NULL,
+  to_id               TEXT NOT NULL,
+  level               INTEGER NOT NULL,           -- 1 = always, 2 = contextual
+  ratio               REAL NOT NULL DEFAULT 1,    -- quantity of `to` for 1 of `from`
+  unit_from           TEXT,
+  unit_to             TEXT,
+  max_share           REAL,                       -- part of `from` replaceable
+  roles               TEXT,                       -- JSON array, NULL = all
+  courses             TEXT,                       -- JSON array, NULL = all
+  excluded_techniques TEXT NOT NULL DEFAULT '[]', -- JSON array
+  confidence          REAL NOT NULL,
+  consequence         TEXT,
+  adjustments         TEXT,
+  origin              TEXT NOT NULL,              -- manual | llm
+  status              TEXT NOT NULL,              -- proposed | approved | rejected
+  note                TEXT,                       -- reviewer or model comment
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+  UNIQUE (from_id, to_id, roles, courses)
+);
+CREATE INDEX IF NOT EXISTS idx_subst_from ON substitutions(from_id, status);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS recipes_fts USING fts5(
   recipe_id UNINDEXED, title, ingredients, tags,
   tokenize = 'unicode61 remove_diacritics 2'
@@ -91,6 +119,8 @@ pub struct PublishInput {
     pub license: String,
     pub attribution: Option<String>,
     pub tags: Vec<String>,
+    /// Techniques found by `annotate` (caramel, pâte feuilletée…).
+    pub techniques: Vec<String>,
     pub ingredients: Vec<PublishIngredient>,
 }
 
@@ -101,6 +131,10 @@ pub struct PublishIngredient {
     pub quantity: Option<f64>,
     pub unit: Option<String>,
     pub optional: bool,
+    /// Role in the recipe (`annotate`), e.g. "sucrant".
+    pub role: Option<String>,
+    /// Name of the ingredient in the `.cook` text (`@name{…}`), to adapt it.
+    pub cook_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -122,7 +156,21 @@ pub struct RecipeFull {
     pub source_url: Option<String>,
     pub license: String,
     pub quality: f64,
-    pub ingredients: Vec<(String, String, Option<f64>, Option<String>, bool)>,
+    pub course: Option<String>,
+    pub techniques: Vec<String>,
+    pub ingredients: Vec<RecipeIngredientRow>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RecipeIngredientRow {
+    pub id: String,
+    pub name: String,
+    pub quantity: Option<f64>,
+    pub unit: Option<String>,
+    pub optional: bool,
+    pub pantry: bool,
+    pub role: Option<String>,
+    pub cook_names: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +205,7 @@ impl Catalog {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(30))?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -353,8 +402,8 @@ impl Catalog {
         tx.execute(
             "INSERT INTO recipes (id, item_key, title, title_norm, description, cook, servings,
                prep_min, cook_min, difficulty, course, quality, author, source, source_url,
-               license, attribution, version, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0)
+               license, attribution, version, deleted, techniques)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, 0, ?19)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, title_norm = excluded.title_norm,
                description = excluded.description, cook = excluded.cook,
                servings = excluded.servings, prep_min = excluded.prep_min,
@@ -362,7 +411,7 @@ impl Catalog {
                course = excluded.course, quality = excluded.quality, author = excluded.author,
                source = excluded.source, source_url = excluded.source_url,
                license = excluded.license, attribution = excluded.attribution,
-               version = excluded.version, deleted = 0",
+               version = excluded.version, deleted = 0, techniques = excluded.techniques",
             params![
                 id,
                 r.item_key,
@@ -381,7 +430,8 @@ impl Catalog {
                 r.source_url,
                 r.license,
                 r.attribution,
-                version
+                version,
+                serde_json::to_string(&r.techniques)?
             ],
         )?;
 
@@ -390,23 +440,45 @@ impl Catalog {
         tx.execute("DELETE FROM recipes_fts WHERE recipe_id = ?1", [&id])?;
         {
             // The same ingredient can appear twice (e.g. sugar for the dough
-            // and for the cream): quantities with the same unit are summed.
-            let mut ins = tx.prepare(
-                "INSERT INTO recipe_ingredients (recipe_id, ingredient_id, quantity, unit, optional)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(recipe_id, ingredient_id) DO UPDATE SET
-                   quantity = CASE WHEN unit IS excluded.unit
-                              THEN COALESCE(quantity, 0) + COALESCE(excluded.quantity, 0)
-                              ELSE quantity END,
-                   optional = optional AND excluded.optional",
-            )?;
+            // and for the cream): quantities with the same unit are summed,
+            // the first role is kept, every `.cook` name is remembered.
+            let mut merged: Vec<(PublishIngredient, Vec<String>)> = Vec::new();
             for i in &r.ingredients {
+                match merged.iter_mut().find(|(m, _)| m.ingredient_id == i.ingredient_id) {
+                    Some((m, names)) => {
+                        if m.unit == i.unit {
+                            m.quantity = match (m.quantity, i.quantity) {
+                                (None, None) => None,
+                                (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+                            };
+                        }
+                        m.optional &= i.optional;
+                        if m.role.is_none() {
+                            m.role = i.role.clone();
+                        }
+                        if let Some(n) = &i.cook_name
+                            && !names.contains(n)
+                        {
+                            names.push(n.clone());
+                        }
+                    }
+                    None => merged.push((i.clone(), i.cook_name.iter().cloned().collect())),
+                }
+            }
+            let mut ins = tx.prepare(
+                "INSERT INTO recipe_ingredients
+                   (recipe_id, ingredient_id, quantity, unit, optional, role, cook_names)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (i, names) in &merged {
                 ins.execute(params![
                     id,
                     i.ingredient_id,
                     i.quantity,
                     i.unit,
-                    i.optional as i64
+                    i.optional as i64,
+                    i.role,
+                    serde_json::to_string(names)?
                 ])?;
             }
             let mut tag = tx.prepare("INSERT OR IGNORE INTO recipe_tags VALUES (?1, ?2)")?;
@@ -455,7 +527,8 @@ impl Catalog {
         let conn = self.conn();
         let base = conn
             .query_row(
-                "SELECT id, title, cook, source, source_url, license, quality, item_key FROM recipes
+                "SELECT id, title, cook, source, source_url, license, quality, item_key, course,
+                        techniques FROM recipes
                  WHERE id = ?1 OR item_key = ?1",
                 [id],
                 |r| {
@@ -468,6 +541,8 @@ impl Catalog {
                         license: r.get(5)?,
                         quality: r.get(6)?,
                         item_key: r.get(7)?,
+                        course: r.get(8)?,
+                        techniques: json_list(r.get::<_, Option<String>>(9)?),
                         ingredients: vec![],
                     })
                 },
@@ -476,19 +551,26 @@ impl Catalog {
         let Some(mut full) = base else {
             return Ok(None);
         };
+        let pantry = pantry_ids(&conn)?;
         let mut stmt = conn.prepare(
-            "SELECT i.id, i.name, ri.quantity, ri.unit, i.is_pantry FROM recipe_ingredients ri
-             JOIN ingredients i ON i.id = ri.ingredient_id WHERE ri.recipe_id = ?1",
+            "SELECT i.id, i.name, ri.quantity, ri.unit, ri.optional, ri.role, ri.cook_names
+             FROM recipe_ingredients ri
+             JOIN ingredients i ON i.id = ri.ingredient_id WHERE ri.recipe_id = ?1
+             ORDER BY ri.rowid",
         )?;
         full.ingredients = stmt
             .query_map([&full.id], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get::<_, i64>(4)? != 0,
-                ))
+                let id: String = r.get(0)?;
+                Ok(RecipeIngredientRow {
+                    pantry: pantry.contains(&id),
+                    id,
+                    name: r.get(1)?,
+                    quantity: r.get(2)?,
+                    unit: r.get(3)?,
+                    optional: r.get::<_, i64>(4)? != 0,
+                    role: r.get(5)?,
+                    cook_names: json_list(r.get::<_, Option<String>>(6)?),
+                })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Some(full))
@@ -530,26 +612,33 @@ impl Catalog {
         let conn = self.conn();
         let placeholders = vec!["?"; ingredient_ids.len()].join(",");
         let sql = format!(
-            "SELECT DISTINCT r.id, r.title, r.quality FROM recipes r
+            "SELECT DISTINCT r.id, r.title, r.quality, r.course, r.techniques FROM recipes r
              JOIN recipe_ingredients ri ON ri.recipe_id = r.id
              WHERE r.deleted = 0 AND ri.ingredient_id IN ({placeholders})"
         );
         let mut stmt = conn.prepare(&sql)?;
-        let heads: Vec<(String, String, f64)> = stmt
+        type Head = (String, String, f64, Option<String>, Option<String>);
+        let heads: Vec<Head> = stmt
             .query_map(rusqlite::params_from_iter(ingredient_ids.iter()), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let mut ing = conn.prepare(
-            "SELECT ingredient_id, optional FROM recipe_ingredients WHERE recipe_id = ?1",
+            "SELECT ingredient_id, optional, quantity, unit, role FROM recipe_ingredients
+             WHERE recipe_id = ?1",
         )?;
         let mut out = Vec::with_capacity(heads.len());
-        for (id, title, quality) in heads {
+        for (id, title, quality, course, techniques) in heads {
             let ingredients = ing
                 .query_map([&id], |r| {
                     Ok(CandidateIngredient {
                         ingredient_id: r.get(0)?,
                         optional: r.get::<_, i64>(1)? != 0,
+                        quantity: r.get(2)?,
+                        unit: r.get(3)?,
+                        role: r
+                            .get::<_, Option<String>>(4)?
+                            .and_then(|s| popote_core::Role::parse(&s)),
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
@@ -557,6 +646,11 @@ impl Catalog {
                 recipe_id: id,
                 title,
                 quality,
+                course,
+                techniques: json_list(techniques)
+                    .iter()
+                    .filter_map(|t| popote_core::Technique::parse(t))
+                    .collect(),
                 ingredients,
             });
         }
@@ -564,14 +658,7 @@ impl Catalog {
     }
 
     pub fn pantry(&self) -> Result<BTreeSet<String>> {
-        let conn = self.conn();
-        // Varieties of a pantry ingredient (sucre-glace → sucre) are pantry too.
-        let mut stmt = conn.prepare(
-            "SELECT id FROM ingredients WHERE is_pantry = 1
-             OR parent_id IN (SELECT id FROM ingredients WHERE is_pantry = 1)",
-        )?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        pantry_ids(&self.conn())
     }
 
     pub fn ingredient_name(&self, id: &str) -> Result<String> {
@@ -614,12 +701,35 @@ impl Catalog {
             "UPDATE ingredient_aliases SET ingredient_id = ?2 WHERE ingredient_id = ?1",
             [from, into],
         )?;
+        if from == into {
+            anyhow::bail!("`{from}` : même ingrédient");
+        }
         tx.execute(
-            "INSERT INTO recipe_ingredients (recipe_id, ingredient_id, quantity, unit, optional)
-             SELECT recipe_id, ?2, quantity, unit, optional FROM recipe_ingredients
+            "INSERT INTO recipe_ingredients
+               (recipe_id, ingredient_id, quantity, unit, optional, role, cook_names)
+             SELECT recipe_id, ?2, quantity, unit, optional, role, cook_names
+             FROM recipe_ingredients
              WHERE ingredient_id = ?1 AND true
              ON CONFLICT(recipe_id, ingredient_id) DO NOTHING",
             [from, into],
+        )?;
+        // Children and rules follow the merged ingredient.
+        tx.execute(
+            "UPDATE ingredients SET parent_id = CASE WHEN id = ?2 THEN NULL ELSE ?2 END
+             WHERE parent_id = ?1",
+            [from, into],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE substitutions SET from_id = ?2 WHERE from_id = ?1",
+            [from, into],
+        )?;
+        tx.execute(
+            "UPDATE OR IGNORE substitutions SET to_id = ?2 WHERE to_id = ?1",
+            [from, into],
+        )?;
+        tx.execute(
+            "DELETE FROM substitutions WHERE from_id = ?1 OR to_id = ?1 OR from_id = to_id",
+            [from],
         )?;
         tx.execute(
             "DELETE FROM recipe_ingredients WHERE ingredient_id = ?1",
@@ -645,7 +755,9 @@ impl Catalog {
         let tx = conn.transaction()?;
         let orphan = "SELECT id FROM ingredients i WHERE needs_review = 1 AND is_pantry = 0
                       AND NOT EXISTS (SELECT 1 FROM recipe_ingredients ri WHERE ri.ingredient_id = i.id)
-                      AND NOT EXISTS (SELECT 1 FROM ingredients c WHERE c.parent_id = i.id)";
+                      AND NOT EXISTS (SELECT 1 FROM ingredients c WHERE c.parent_id = i.id)
+                      AND NOT EXISTS (SELECT 1 FROM substitutions s
+                                      WHERE s.from_id = i.id OR s.to_id = i.id)";
         tx.execute(
             &format!("DELETE FROM ingredient_aliases WHERE ingredient_id IN ({orphan})"),
             [],
@@ -776,6 +888,10 @@ impl Catalog {
         }
         self.conn()
             .execute("VACUUM INTO ?1", [out.to_string_lossy()])?;
+        // Only reviewed, approved rules are published (D12).
+        let snap = Connection::open(out)?;
+        snap.execute("DELETE FROM substitutions WHERE status <> 'approved'", [])?;
+        snap.execute_batch("VACUUM")?;
         Ok(())
     }
 }
@@ -788,6 +904,45 @@ fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RecipeSummary> {
         quality: r.get(3)?,
         course: r.get(4)?,
     })
+}
+
+/// Varieties of a pantry ingredient (sucre-glace → sucre) are pantry too.
+fn pantry_ids(conn: &Connection) -> Result<BTreeSet<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM ingredients WHERE is_pantry = 1
+         OR parent_id IN (SELECT id FROM ingredients WHERE is_pantry = 1)",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+pub(crate) fn json_list(s: Option<String>) -> Vec<String> {
+    s.and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Columns added after the first release.
+fn migrate(conn: &Connection) -> Result<()> {
+    let has = |table: &str, col: &str| -> Result<bool> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let cols = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(cols.iter().any(|c| c == col))
+    };
+    for (table, col, ddl) in [
+        ("recipes", "techniques", "TEXT"),
+        ("recipe_ingredients", "role", "TEXT"),
+        ("recipe_ingredients", "cook_names", "TEXT"),
+        ("ingredients", "allergens", "TEXT"),
+        ("ingredients", "allergens_checked", "INTEGER NOT NULL DEFAULT 0"),
+        ("ingredients", "substitutes_checked", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !has(table, col)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {ddl}"))?;
+        }
+    }
+    Ok(())
 }
 
 fn singularize_words(s: &str) -> String {
@@ -877,13 +1032,27 @@ mod tests {
             license: "CC0".into(),
             attribution: None,
             tags: vec![],
-            ingredients: vec![PublishIngredient {
-                ingredient_id: "oeuf".into(),
-                name: "oeuf".into(),
-                quantity: Some(3.0),
-                unit: None,
-                optional: false,
-            }],
+            techniques: vec!["sans_cuisson".into()],
+            ingredients: vec![
+                PublishIngredient {
+                    ingredient_id: "oeuf".into(),
+                    name: "oeuf".into(),
+                    quantity: Some(2.0),
+                    unit: None,
+                    optional: false,
+                    role: Some("principal".into()),
+                    cook_name: Some("oeufs".into()),
+                },
+                PublishIngredient {
+                    ingredient_id: "oeuf".into(),
+                    name: "oeuf".into(),
+                    quantity: Some(1.0),
+                    unit: None,
+                    optional: false,
+                    role: Some("liant".into()),
+                    cook_name: Some("jaune d'oeuf".into()),
+                },
+            ],
         };
         let (id, _) = c.publish(&input).unwrap();
         assert_eq!(id, "omelette");
@@ -894,6 +1063,59 @@ mod tests {
             .unwrap();
         assert_eq!(dup.as_deref(), Some("omelette"));
         assert_eq!(c.search("omelet", 5).unwrap().len(), 1);
+
+        // Same ingredient twice: quantities summed, first role, both names.
+        let full = c.recipe("omelette").unwrap().unwrap();
+        assert_eq!(full.techniques, vec!["sans_cuisson".to_string()]);
+        let egg = &full.ingredients[0];
+        assert_eq!(egg.quantity, Some(3.0));
+        assert_eq!(egg.role.as_deref(), Some("principal"));
+        assert_eq!(egg.cook_names, vec!["oeufs".to_string(), "jaune d'oeuf".to_string()]);
+
+        // Rules: a proposal never overrides a reviewed rule; only approved
+        // rules reach the knowledge and the snapshot.
+        let (tofu, _) = c.resolve_ingredient("tofu soyeux", "tofu soyeux", true).unwrap();
+        let rule = |conf: f64| popote_core::substitute::Rule {
+            id: 0,
+            from_id: "oeuf".into(),
+            to_id: tofu.clone(),
+            level: 2,
+            ratio: 50.0,
+            unit_from: None,
+            unit_to: Some("g".into()),
+            max_share: None,
+            roles: Some(vec![popote_core::Role::Liant]),
+            courses: None,
+            excluded_techniques: vec![],
+            confidence: conf,
+            consequence: None,
+            adjustments: None,
+        };
+        let row = |conf, status| RuleRow {
+            rule: rule(conf),
+            origin: "llm".into(),
+            status,
+            note: None,
+            updated_at: None,
+        };
+        let (id, written) = c.upsert_rule(&row(0.7, RuleStatus::Approved), true).unwrap();
+        assert!(written);
+        let (id2, written) = c.upsert_rule(&row(0.2, RuleStatus::Proposed), false).unwrap();
+        assert_eq!((id2, written), (id, false));
+        assert_eq!(c.rule(id).unwrap().unwrap().rule.confidence, 0.7);
+        let mut other = row(0.5, RuleStatus::Proposed);
+        other.rule.roles = None;
+        c.upsert_rule(&other, false).unwrap();
+        c.upsert_rule(&other, false).unwrap();
+        assert_eq!(c.rules(&Default::default()).unwrap().len(), 2, "no NULL duplicates");
+        let k = c.knowledge().unwrap();
+        assert_eq!(k.rule_count(), 1);
+        assert!(k.allergens("oeuf").contains(&popote_core::substitute::Allergen::Oeuf));
+        assert_eq!(c.prune_orphans().unwrap(), 0, "rule targets are kept");
+        let snap = dir.join("snap.db");
+        c.export(&snap).unwrap();
+        let s = Catalog::open(&snap).unwrap();
+        assert_eq!(s.rules(&Default::default()).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

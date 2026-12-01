@@ -1,6 +1,8 @@
 //! `popote`: the recipe collector CLI.
 
 mod config;
+mod review;
+mod subst;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::IsTerminal;
@@ -84,12 +86,22 @@ enum Command {
         #[arg(long, short, default_value_t = 20)]
         limit: usize,
     },
-    /// Affiche une recette (id, ou `source:identifiant`).
+    /// Affiche une recette (id, ou `source:identifiant`), éventuellement adaptée.
     Show {
         id: String,
         /// Montre l'historique des étapes de l'item.
         #[arg(long)]
         trace: bool,
+        /// Adapte la recette sans ces ingrédients (ex. `--without glucose,oeufs`).
+        #[arg(long, value_delimiter = ',')]
+        without: Vec<String>,
+        /// Régimes à respecter : sans-oeuf, sans-gluten, sans-lactose,
+        /// sans-fruits-a-coque, sans-arachide, vegetarien, vegan.
+        #[arg(long, value_delimiter = ',')]
+        diet: Vec<String>,
+        /// Ne proposer que des remplacements que tu as (en plus du placard).
+        #[arg(long, value_delimiter = ',')]
+        have: Vec<String>,
     },
     /// Recherche plein texte.
     Search {
@@ -108,6 +120,17 @@ enum Command {
         /// Affiche le classement et les scores.
         #[arg(long)]
         explain: bool,
+        /// Sans adaptations (remplacements d'ingrédients manquants).
+        #[arg(long)]
+        no_substitutes: bool,
+        /// Régimes à respecter (ex. `--diet vegetarien,sans-oeuf`).
+        #[arg(long, value_delimiter = ',')]
+        diet: Vec<String>,
+    },
+    /// Règles de remplacement d'ingrédients (alternatives).
+    Substitutes {
+        #[command(subcommand)]
+        action: SubstCmd,
     },
     /// Dictionnaire d'ingrédients.
     Ingredients {
@@ -156,6 +179,75 @@ enum StageCmd {
 }
 
 #[derive(Subcommand)]
+enum SubstCmd {
+    /// Liste les règles.
+    List {
+        /// Seulement les règles partant de cet ingrédient.
+        #[arg(long)]
+        from: Option<String>,
+        /// proposed | approved | rejected.
+        #[arg(long)]
+        status: Option<String>,
+        /// manual | llm.
+        #[arg(long)]
+        origin: Option<String>,
+        #[arg(long, short, default_value_t = 50)]
+        limit: usize,
+    },
+    /// Charge les fichiers de règles versionnés (data/substitutions/*.toml).
+    Load,
+    /// Ajoute une règle manuelle (validée) au catalogue.
+    Add {
+        de: String,
+        vers: String,
+        #[arg(long, default_value_t = 1.0)]
+        ratio: f64,
+        #[arg(long)]
+        unit_from: Option<String>,
+        #[arg(long)]
+        unit_to: Option<String>,
+        /// Part maximale remplaçable (0.5 = moitié).
+        #[arg(long)]
+        max_share: Option<f64>,
+        #[arg(long, value_delimiter = ',')]
+        roles: Vec<String>,
+        #[arg(long, value_delimiter = ',')]
+        courses: Vec<String>,
+        /// Techniques où la règle ne marche pas (caramel, pate_feuilletee…).
+        #[arg(long, value_delimiter = ',')]
+        exclude: Vec<String>,
+        #[arg(long, default_value_t = 0.8)]
+        confidence: f64,
+        #[arg(long)]
+        consequence: Option<String>,
+        #[arg(long)]
+        adjustments: Option<String>,
+    },
+    /// Le LLM propose des règles pour les ingrédients fréquents (à relire).
+    Propose {
+        #[arg(long, short, default_value_t = 200)]
+        limit: usize,
+        #[arg(long, default_value_t = 8)]
+        batch: usize,
+        /// Seulement les ingrédients présents dans au moins N recettes.
+        #[arg(long, default_value_t = 3)]
+        min_recipes: u64,
+    },
+    /// Page web locale pour valider, corriger ou rejeter les propositions.
+    Review {
+        #[arg(long, default_value_t = 8765)]
+        port: u16,
+        /// Ouvre la page dans le navigateur.
+        #[arg(long)]
+        open: bool,
+    },
+    /// Écrit les propositions relues dans data/substitutions/llm-reviewed.toml.
+    Export,
+    /// Couverture : rôles renseignés, règles par statut, allergènes.
+    Stats,
+}
+
+#[derive(Subcommand)]
 enum IngredientCmd {
     /// Fusionne l'ingrédient `from` dans `into`.
     Merge { from: String, into: String },
@@ -180,6 +272,17 @@ enum IngredientCmd {
     /// de normalisation) : oublie les ingrédients non revus et remet toutes les
     /// recettes en file pour `resolve` puis `publish`. Sans LLM.
     Rebuild,
+    /// Allergènes majeurs de chaque ingrédient par le LLM (en plus de ceux
+    /// déduits du nom et de la catégorie).
+    Allergens {
+        #[arg(long, short, default_value_t = 3000)]
+        limit: usize,
+        #[arg(long, default_value_t = 40)]
+        batch: usize,
+        /// Tout revérifier (après un changement de prompt).
+        #[arg(long)]
+        redo: bool,
+    },
     /// Catégorie et parent générique de chaque ingrédient par le LLM
     /// (`emmental` → `fromage`), utilisés par le dé et le placard.
     Classify {
@@ -228,14 +331,34 @@ async fn main() -> Result<()> {
         Command::Run { source, limit } => run(ctx, &source, limit).await,
         Command::Status { errors } => status(&ctx, errors),
         Command::List { limit } => list(&ctx, limit),
-        Command::Show { id, trace } => show(&ctx, &id, trace),
+        Command::Show {
+            id,
+            trace,
+            without,
+            diet,
+            have,
+        } => show(&ctx, &id, trace, &without, &diet, &have),
         Command::Search { query, limit } => search(&ctx, &query.join(" "), limit),
         Command::Roll {
             ingredients,
             seed,
             pool,
             explain,
-        } => dice(&ctx, &ingredients, seed, pool, explain),
+            no_substitutes,
+            diet,
+        } => dice(
+            &ctx,
+            &cfg.substitutes,
+            &ingredients,
+            DiceOptions {
+                seed,
+                pool,
+                explain,
+                substitutes: cfg.substitutes.enabled && !no_substitutes,
+                diet,
+            },
+        ),
+        Command::Substitutes { action } => substitutes(&ctx, &cfg, action).await,
         Command::Ingredients {
             action,
             review,
@@ -287,6 +410,7 @@ fn build_context(cfg: &Config) -> Result<Context> {
             prompts_dir: cfg.paths.prompts.clone(),
             structure_prompt: cfg.llm.structure_prompt.clone(),
             translate_prompt: cfg.llm.translate_prompt.clone(),
+            annotate_prompt: cfg.llm.annotate_prompt.clone(),
             translator,
             llm_parallel: cfg.llm.parallel,
             llm_max_attempts: cfg.llm.max_attempts,
@@ -633,26 +757,72 @@ fn list(ctx: &Context, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn show(ctx: &Context, id: &str, trace: bool) -> Result<()> {
+fn show(
+    ctx: &Context,
+    id: &str,
+    trace: bool,
+    without: &[String],
+    diet: &[String],
+    have: &[String],
+) -> Result<()> {
     let Some(r) = ctx.catalog.recipe(id)? else {
         bail!("recette `{id}` introuvable (voir `popote list` ou `popote search`)");
     };
+    let diets = subst::parse_diets(diet)?;
     println!("━━━ {} ━━━  ({})\n", r.title, r.id);
     println!("{}", r.cook.trim_end());
     println!("\n── Ingrédients indexés ──");
-    for (iid, name, q, unit, pantry) in &r.ingredients {
-        let qty = match (q, unit) {
-            (Some(q), Some(u)) => format!("{} {u}", popote_core::cook::fmt_num(*q)),
-            (Some(q), None) => popote_core::cook::fmt_num(*q),
+    for i in &r.ingredients {
+        let qty = match (i.quantity, &i.unit) {
+            (Some(q), Some(u)) => format!("{} {u}", popote_core::cook::fmt_num(q)),
+            (Some(q), None) => popote_core::cook::fmt_num(q),
             _ => String::new(),
         };
+        let mut flags = Vec::new();
+        if i.pantry {
+            flags.push("placard");
+        }
+        if i.optional {
+            flags.push("facultatif");
+        }
         println!(
-            "  {:<28} {:<12} {}{}",
-            name,
+            "  {:<28} {:<12} {:<26} {:<18}{}",
+            i.name,
             qty,
-            iid,
-            if *pantry { "  (placard)" } else { "" }
+            i.id,
+            i.role.as_deref().unwrap_or("-"),
+            if flags.is_empty() {
+                String::new()
+            } else {
+                format!("  ({})", flags.join(", "))
+            }
         );
+    }
+    if !r.techniques.is_empty() {
+        println!("  techniques : {}", r.techniques.join(", "));
+    }
+    if !without.is_empty() || !diets.is_empty() {
+        println!();
+        let k = ctx.catalog.knowledge()?;
+        let have = if have.is_empty() {
+            None
+        } else {
+            let mut set = BTreeSet::new();
+            for w in have {
+                set.extend(ctx.catalog.lookup_family(&w.replace(['-', '_'], " "))?);
+            }
+            Some(set)
+        };
+        subst::show_adapted(
+            &ctx.catalog,
+            &k,
+            &r,
+            &subst::AdaptOptions {
+                without: without.to_vec(),
+                have,
+                diets,
+            },
+        )?;
     }
     println!(
         "\nSource : {} — {}",
@@ -696,16 +866,31 @@ fn search(ctx: &Context, q: &str, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn dice(
-    ctx: &Context,
-    wanted: &[String],
+struct DiceOptions {
     seed: Option<u64>,
     pool: usize,
     explain: bool,
+    substitutes: bool,
+    diet: Vec<String>,
+}
+
+fn dice(
+    ctx: &Context,
+    cfg: &config::Substitutes,
+    wanted: &[String],
+    o: DiceOptions,
 ) -> Result<()> {
+    let DiceOptions {
+        seed,
+        pool,
+        explain,
+        substitutes,
+        diet,
+    } = o;
     if wanted.is_empty() {
         bail!("indique au moins un ingrédient, ex. `popote roll oeufs jambon`");
     }
+    let diets = subst::parse_diets(&diet)?;
     let mut have = BTreeSet::new();
     let mut groups = Vec::new();
     for w in wanted {
@@ -722,12 +907,20 @@ fn dice(
     }
     let pantry = ctx.catalog.pantry()?;
     let candidates = ctx.catalog.candidates(&have)?;
+    let knowledge = (substitutes || !diets.is_empty())
+        .then(|| ctx.catalog.knowledge().map(Arc::new))
+        .transpose()?;
     let req = RollRequest {
         have: have.clone(),
         groups,
         pantry,
         seed,
         pool,
+        knowledge,
+        min_confidence: cfg.min_confidence,
+        // With a diet but without adaptations, only the diet's replacements.
+        max_substitutions: if substitutes { cfg.max_per_recipe } else { 0 },
+        diets,
     };
     let ranked = popote_core::roll::rank(&candidates, &req);
     if explain {
@@ -738,13 +931,14 @@ fn dice(
         );
         for (i, s) in ranked.iter().take(pool.max(10)).enumerate() {
             println!(
-                "  {:>2}. {:<45} {}/{}  score {:>5.2}  ✔ {:<3} 🛒 {}",
+                "  {:>2}. {:<45} {}/{}  score {:>5.2}  ✔ {:<3} 🔁 {:<2} 🛒 {}",
                 i + 1,
                 popote_llm::truncate(&s.title, 44),
                 s.groups_used,
                 req.groups.len(),
                 s.score,
                 s.matched.len(),
+                s.substitutions.len(),
                 s.missing.len()
             );
         }
@@ -771,6 +965,24 @@ fn dice(
             .join(", "))
     };
     println!("     ✔ tu as : {}", names(&pick.matched)?);
+    for a in &pick.substitutions {
+        let mut line = format!(
+            "     🔁 {} → {}",
+            ctx.catalog.ingredient_name(&a.from_id)?,
+            a.describe()
+        );
+        if let Some(c) = &a.consequence {
+            line.push_str(&format!(" ({})", c.trim_end_matches('.')));
+        }
+        if !a.introduces.is_empty() {
+            let l: Vec<&str> = a.introduces.iter().map(|x| x.label()).collect();
+            line.push_str(&format!(" ⚠️ {}", l.join(", ")));
+        }
+        println!("{line}");
+    }
+    if !pick.dropped.is_empty() {
+        println!("     ✂️  retiré (facultatif) : {}", names(&pick.dropped)?);
+    }
     if pick.missing.is_empty() {
         println!("     ✔ rien à acheter (hors placard) !");
     } else {
@@ -785,7 +997,19 @@ fn dice(
     if !others.is_empty() {
         println!("\n   Autres faces du dé : {}", others.join(" · "));
     }
-    println!("\n   → popote show {}", pick.recipe_id);
+    let mut show = format!("popote show {}", pick.recipe_id);
+    let replaced: Vec<&str> = pick
+        .substitutions
+        .iter()
+        .map(|a| a.from_id.as_str())
+        .collect();
+    if !replaced.is_empty() {
+        show.push_str(&format!(" --without {}", replaced.join(",")));
+    }
+    if !diet.is_empty() {
+        show.push_str(&format!(" --diet {}", diet.join(",")));
+    }
+    println!("\n   → {show}");
     Ok(())
 }
 
@@ -799,6 +1023,16 @@ async fn ingredients(
         Some(IngredientCmd::Merge { from, into }) => {
             ctx.catalog.merge_ingredient(&from, &into)?;
             println!("`{from}` fusionné dans `{into}`.");
+        }
+        Some(IngredientCmd::Allergens { limit, batch, redo }) => {
+            if redo {
+                ctx.catalog.reset_allergens()?;
+            }
+            let r = popote_pipeline::allergens::check_allergens(ctx, limit, batch).await?;
+            println!(
+                "{} ingrédients vérifiés, {} avec au moins un allergène ({} oubliés par le LLM : allergènes déduits du nom seulement).",
+                r.checked, r.with_allergens, r.forgotten
+            );
         }
         Some(IngredientCmd::Classify { limit, batch }) => {
             let r = popote_pipeline::classify::classify_ingredients(ctx, limit, batch).await?;
@@ -871,6 +1105,121 @@ async fn ingredients(
                     i.recipes
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+async fn substitutes(ctx: &Context, cfg: &Config, action: SubstCmd) -> Result<()> {
+    use popote_catalog::{RuleFilter, RuleRow, RuleStatus};
+    let dir = &cfg.substitutes.rules_dir;
+    match action {
+        SubstCmd::List {
+            from,
+            status,
+            origin,
+            limit,
+        } => {
+            let from = match from {
+                Some(f) => Some(
+                    ctx.catalog
+                        .lookup_ingredient(&f)?
+                        .unwrap_or_else(|| f.clone()),
+                ),
+                None => None,
+            };
+            let rows = ctx.catalog.rules(&RuleFilter {
+                from,
+                status: status.as_deref().map(RuleStatus::parse).transpose()?,
+                origin,
+            })?;
+            let total = rows.len();
+            subst::print_rules(&ctx.catalog, &rows[..rows.len().min(limit)])?;
+            if total > limit {
+                println!("… {} autres (--limit)", total - limit);
+            }
+        }
+        SubstCmd::Load => {
+            let (n, errors) = subst::load(&ctx.catalog, dir)?;
+            println!("{n} règles chargées depuis {}.", dir.display());
+            for e in &errors {
+                eprintln!("  ✗ {e}");
+            }
+            if !errors.is_empty() {
+                bail!("{} règles invalides", errors.len());
+            }
+        }
+        SubstCmd::Add {
+            de,
+            vers,
+            ratio,
+            unit_from,
+            unit_to,
+            max_share,
+            roles,
+            courses,
+            exclude,
+            confidence,
+            consequence,
+            adjustments,
+        } => {
+            let f = subst::FileRule {
+                de,
+                vers,
+                ratio,
+                unite_de: unit_from,
+                unite_vers: unit_to,
+                part_max: max_share,
+                roles: (!roles.is_empty()).then_some(roles),
+                plats: (!courses.is_empty()).then_some(courses),
+                techniques_exclues: exclude,
+                confiance: confidence,
+                consequence,
+                ajustements: adjustments,
+                niveau: None,
+                statut: None,
+                origine: None,
+                note: None,
+            };
+            let row: RuleRow = subst::file_rule_to_row(&ctx.catalog, &f)?;
+            let (id, _) = ctx.catalog.upsert_rule(&row, true)?;
+            println!(
+                "Règle {id} ajoutée au catalogue. Pour la versionner, l'ajouter aussi dans {}.",
+                dir.join("base.toml").display()
+            );
+        }
+        SubstCmd::Propose {
+            limit,
+            batch,
+            min_recipes,
+        } => {
+            let r =
+                popote_pipeline::propose::propose_substitutes(ctx, limit, batch, min_recipes).await?;
+            println!(
+                "{} ingrédients examinés : {} règles proposées, {} déjà connues, {} invalides.",
+                r.subjects, r.proposed, r.already_known, r.invalid
+            );
+            println!("À relire avec `popote substitutes review --open`.");
+        }
+        SubstCmd::Review { port, open } => {
+            review::serve(ctx.catalog.clone(), dir.clone(), port, open).await?;
+        }
+        SubstCmd::Export => {
+            let (path, n) = subst::export_reviewed(&ctx.catalog, dir)?;
+            println!("{n} règles relues écrites dans {}.", path.display());
+        }
+        SubstCmd::Stats => {
+            let (with_role, total) = ctx.catalog.role_coverage()?;
+            println!(
+                "Rôles : {with_role} / {total} ingrédients de recettes ({:.1} %).",
+                100.0 * with_role as f64 / total.max(1) as f64
+            );
+            println!("Règles :");
+            for (origin, status, n) in ctx.catalog.rule_counts()? {
+                println!("  {origin:<7} {status:<9} {n}");
+            }
+            let k = ctx.catalog.knowledge()?;
+            println!("Règles actives (validées) : {}", k.rule_count());
         }
     }
     Ok(())

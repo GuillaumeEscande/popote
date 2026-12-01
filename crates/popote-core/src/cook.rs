@@ -493,6 +493,28 @@ fn quantity(ing: &StructuredIngredient) -> String {
     }
 }
 
+/// Cooklang quantity (`50%g`, `3`, or empty) for a quantity and a unit.
+pub fn qty_str(q: Option<f64>, unit: Option<&str>) -> String {
+    match (q, unit.map(clean_unit)) {
+        (Some(q), Some(u)) if !u.is_empty() => format!("{}%{u}", fmt_num(q)),
+        (Some(q), _) => fmt_num(q),
+        _ => String::new(),
+    }
+}
+
+/// Parse with the reference parser; only syntax errors matter.
+pub fn check(cook: &str) -> Result<(), Vec<String>> {
+    let result = parser().parse(cook);
+    if result.report().has_errors() {
+        return Err(result
+            .report()
+            .errors()
+            .map(|e| format!("cooklang: {e}"))
+            .collect());
+    }
+    Ok(())
+}
+
 pub fn fmt_num(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
         format!("{}", v.round() as i64)

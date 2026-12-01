@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
 popote-core = { version = "0.1.0", path = "../popote-core" }

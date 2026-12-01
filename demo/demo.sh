@@ -41,7 +41,7 @@ run() {
 step "1. Les sources" "Françaises (open data, wikis, site disparu lu dans l'Internet Archive) et mondiales (Wikibooks en/de/it/es/pt/pl, Hugging Face) : traduites par le LLM pendant la structuration."
 run sources
 
-step "2. Le pipeline" "7 étapes indépendantes reliées par une file de tâches. La version inclut l'empreinte du prompt et le modèle."
+step "2. Le pipeline" "8 étapes indépendantes reliées par une file de tâches, dont 2 au LLM (structuration, rôles des ingrédients). La version inclut l'empreinte du prompt et le modèle."
 run stage list
 
 if [ "$LIVE" = 1 ]; then
@@ -73,6 +73,15 @@ ID=$("$POPOTE" search croque monsieur --limit 1 | awk '{print $1}')
 [ -n "$ID" ] && [ "$ID" != "Aucun" ] || ID=$("$POPOTE" list --limit 50 | awk '$3 ~ /wikilivres/ {print $1; exit}')
 ID=${ID:-$("$POPOTE" list --limit 1 | awk '{print $1}')}
 run show "$ID" --trace
+
+step "7 bis. Les alternatives d'ingrédients (Phase 8)" "Rôle de chaque ingrédient (LLM), règles relues, régimes : la recette est adaptée à l'affichage, jamais modifiée en base."
+run substitutes stats
+GLU=$("$POPOTE" search glucose --limit 1 | awk '{print $1}')
+if [ -n "$GLU" ] && [ "$GLU" != "Aucun" ]; then
+  run show "$GLU" --without glucose
+fi
+run roll oeufs jambon fromage --seed 1
+run roll chocolat farine --diet sans-oeuf --seed 5
 
 step "8. Le dictionnaire d'ingrédients" "Créés par le LLM, classés (catégorie + parent générique : emmental → fromage) ; le placard est ignoré lors du tirage."
 run ingredients --limit 15
