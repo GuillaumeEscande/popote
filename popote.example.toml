@@ -1,0 +1,192 @@
+# Configuration du collecteur Popote.
+# Copier en `popote.toml` (non versionné) et adapter.
+
+[paths]
+pipeline_db = "data/pipeline.db"   # état du pipeline : items, artefacts, file de tâches
+blobs       = "data/blobs"         # documents bruts et sorties d'étapes (zstd, adressés par contenu)
+catalog     = "data/popote.db"     # base publiée (servie par l'API, embarquée dans l'appli)
+prompts     = "prompts"
+
+[llm]
+# "ollama" (API native, permet de désactiver le mode réflexion) ou "openai"
+# (tout serveur compatible : LM Studio, vLLM, llama.cpp…).
+dialect     = "ollama"
+base_url    = "http://localhost:11434"
+model       = "qwen3.6:35b-a3b"
+temperature = 0.2
+# Décodage contraint par le schéma JSON. Les runners MLX d'Ollama ne le
+# supportent pas : on valide alors la sortie et on relance avec les erreurs.
+constrained = false
+parallel    = 2        # recettes structurées en parallèle (OLLAMA_NUM_PARALLEL côté serveur)
+max_attempts = 3       # essais de correction par recette
+structure_prompt = "v3"  # prompts/structure.v3.md (multilingue)
+translate_prompt = "v1"  # prompts/translate.v1.md
+
+[translation]
+# "structure" : le prompt structure rédige directement en français (1 appel LLM) ;
+# "llm" : traduction séparée puis structuration (2 appels) ; "none" : rejette les sources étrangères.
+provider = "structure"
+
+[collect]
+user_agent = "PopoteBot/0.1 (+https://github.com/GuillaumeEscande/popote)"
+requests_per_second = 1.0   # par hôte
+timeout_secs = 60
+
+[select]
+# Décision D10 : au plus N recettes par base, les mieux classées.
+max_recipes_per_source = 2000
+split_by = "country"        # une base multi-pays a un quota par pays ; "none" pour un quota global
+
+[publish]
+min_quality = 0.4
+pantry_file = "data/pantry.default.toml"
+
+# ---------------------------------------------------------------- sources
+
+[[sources]]
+name    = "metro"
+adapter = "metro"
+url     = "https://static.data.gouv.fr/resources/recettes-de-chefs-pour-professionnels/20261006-070201/metro-chef-recipes.json"
+lang    = "fr"
+license = "Licence Ouverte 2.0 (Etalab)"
+attribution = "METRO France, via data.gouv.fr"
+
+[[sources]]
+name    = "wikilivres"
+adapter = "mediawiki"
+api     = "https://fr.wikibooks.org/w/api.php"
+prefix  = "Livre de cuisine/"
+rank_by = "pageviews"     # pages vues sur 60 jours (API MediaWiki)
+lang    = "fr"
+license = "CC BY-SA 4.0"
+attribution = "Contributeurs de Wikilivres"
+
+[[sources]]
+name    = "wikisource-350-recettes"
+adapter = "mediawiki"
+api     = "https://fr.wikisource.org/w/api.php"
+prefix  = "350 recettes de cuisine/"
+mode    = "html"          # contenu transclus : rendu page par page
+lang    = "fr"
+license = "Domaine public (texte de 1915) ; transcription CC BY-SA 4.0"
+attribution = "Jeanne Anctil, 350 recettes de cuisine (1915), Wikisource"
+
+[[sources]]
+name    = "cuisine-libre"
+adapter = "sitemap"
+sitemap = "https://www.cuisine-libre.org/sitemap.xml?lang=fr"
+wayback = true            # site hors ligne : lecture via archive.org
+wayback_timestamp = "2026"
+wayback_variants = ["?lang=fr"]   # beaucoup de pages n'ont été archivées qu'avec ce paramètre
+exclude = '^https?://(www\.)?cuisine-libre\.org/?$'
+entry_must_contain = "xhtml:link"   # seules les recettes ont une variante de langue
+lang    = "fr"
+license = "Licence libre (voir cuisine-libre.org/licences)"
+attribution = "cuisine-libre.org (archive Internet Archive)"
+license_selector = "footer#license img, footer#license a"
+attribution_selector = "footer#license p"
+[sources.license_map]
+"by-nc"    = "CC BY-NC (usage non commercial)"
+"by-sa"    = "CC BY-SA"
+"cc0"      = "CC0 (domaine public)"
+"domaine"  = "Domaine public"
+"copyleft" = "Copyleft (licence libre cuisine-libre.org)"
+
+# ---------------------------------------------------------------- sources mondiales (traduites par le LLM)
+
+[[sources]]
+name    = "wikibooks-en"
+adapter = "mediawiki"
+api     = "https://en.wikibooks.org/w/api.php"
+namespace = 102                      # espace « Cookbook: »
+require_category = "Recipes"
+origin_category  = "Category:Recipes by origin"   # quota D10 par pays d'origine
+rank_by = "pageviews"
+lang    = "en"
+license = "CC BY-SA 4.0"
+attribution = "Contributeurs du Wikibooks Cookbook"
+
+[[sources]]
+name    = "wikibooks-de"
+adapter = "mediawiki"
+api     = "https://de.wikibooks.org/w/api.php"
+prefix  = "Kochbuch/ "
+require_category = "Kochbuch/ Alle Rezepte"
+country_pattern  = '^Kochbuch/ (.+) Küche$'
+rank_by = "pageviews"
+lang    = "de"
+license = "CC BY-SA 4.0"
+attribution = "Autoren des Wikibooks-Kochbuchs"
+
+[[sources]]
+name    = "wikibooks-it"
+adapter = "mediawiki"
+api     = "https://it.wikibooks.org/w/api.php"
+prefix  = "Libro di cucina/Ricette/"
+rank_by = "pageviews"
+lang    = "it"
+license = "CC BY-SA 4.0"
+attribution = "Autori di Wikibooks, Libro di cucina"
+
+[[sources]]
+name    = "wikibooks-es"
+adapter = "mediawiki"
+api     = "https://es.wikibooks.org/w/api.php"
+prefix  = "Artes culinarias/Recetas/"
+rank_by = "pageviews"
+lang    = "es"
+license = "CC BY-SA 4.0"
+attribution = "Autores de Wikilibros, Artes culinarias"
+
+[[sources]]
+name    = "wikibooks-pt"
+adapter = "mediawiki"
+api     = "https://pt.wikibooks.org/w/api.php"
+prefix  = "Livro de receitas/"
+rank_by = "pageviews"
+lang    = "pt"
+license = "CC BY-SA 4.0"
+attribution = "Autores do Wikilivros, Livro de receitas"
+
+[[sources]]
+name    = "wikibooks-pl"
+adapter = "mediawiki"
+api     = "https://pl.wikibooks.org/w/api.php"
+prefix  = "Książka kucharska/"
+rank_by = "pageviews"
+lang    = "pl"
+license = "CC BY-SA 4.0"
+attribution = "Autorzy Wikibooks, Książka kucharska"
+
+[[sources]]
+name    = "hf-thai-food"
+adapter = "huggingface"
+dataset = "pythainlp/thai_food_v1.0"
+lang    = "th"
+license = "CC0 1.0"
+attribution = "PyThaiNLP, thai_food v1.0 (livres anciens et réseaux sociaux)"
+[sources.fields]
+title = "name"
+text  = "text"
+
+# Jeu Apache-2.0, mais aspiré de sites de recettes tiers (mexicoenmicocina.com…) :
+# licence des contenus d'origine à vérifier avant activation (voir docs/bases-de-recettes-par-pays.md).
+[[sources]]
+name    = "hf-recetas-somosnlp"
+adapter = "huggingface"
+dataset = "iXrst/RecetasSomosNLP"
+enabled = false
+lang    = "es"
+license = "Apache-2.0 (jeu) ; contenus d'origine à vérifier"
+attribution = "SomosNLP, RecetasSomosNLP"
+rank_by = "prescore"
+[sources.fields]
+id          = "Id"
+title       = "Nombre"
+ingredients = "Ingredientes"
+steps       = "Pasos"
+servings    = "Comensales"
+time        = "Duracion"
+country     = "Pais"
+category    = "Categoria"
+url         = "URL"

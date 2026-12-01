@@ -1,0 +1,25 @@
+[package]
+name = "popote-collector"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
+popote-core = { version = "0.1.0", path = "../popote-core" }
+popote-llm = { version = "0.1.0", path = "../popote-llm" }
+popote-pipeline = { version = "0.1.0", path = "../popote-pipeline" }
+popote-sources = { version = "0.1.0", path = "../popote-sources" }
+popote-store = { version = "0.1.0", path = "../popote-store" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["full"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+[[bin]]
+name = "popote"
+path = "src/main.rs"
