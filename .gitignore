@@ -1,0 +1,7 @@
+/target
+/popote.toml
+/data/*.db
+/data/*.db-*
+/data/blobs/
+/demo/out/
+.DS_Store

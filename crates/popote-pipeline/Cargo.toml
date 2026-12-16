@@ -1,0 +1,23 @@
+[package]
+name = "popote-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+async-trait = "0.1.92"
+futures = "0.3.34"
+hex = "0.4.3"
+popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
+popote-core = { version = "0.1.0", path = "../popote-core" }
+popote-llm = { version = "0.1.0", path = "../popote-llm" }
+popote-sources = { version = "0.1.0", path = "../popote-sources" }
+popote-store = { version = "0.1.0", path = "../popote-store" }
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+tokio = { version = "1.54.1", features = ["full"] }
+tracing = "0.1.44"

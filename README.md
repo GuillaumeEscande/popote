@@ -47,7 +47,7 @@ Il n'existe pas de catalogue de recettes **ouvert, structuré et en français** 
 
 ### Principes directeurs
 
-- **Qualité plutôt que quantité** : 500 recettes fiables valent mieux que 2 millions douteuses.
+- **Qualité plutôt que quantité** : 500 recettes fiables valent mieux que 2 millions douteuses. On ne garde donc **que les 2 000 recettes les mieux notées de chaque base** (voir [§4](#sélection--2-000-recettes-au-plus-par-base)).
 - **Tout en local** pour le traitement : aucun coût d'API, aucune donnée envoyée à l'extérieur.
 - **Rejouable** : on garde toujours le brut, pour pouvoir retraiter avec un meilleur modèle ou un meilleur prompt.
 - **Traçabilité** : chaque recette connaît sa source, son auteur et sa licence.
@@ -122,7 +122,7 @@ Popote/
 | HTTP client | `reqwest` + `tokio` | Standard. Limitation de débit avec `governor`. | — |
 | Extraction HTML | `scraper` + lecture du JSON-LD | La plupart des sites publient un bloc `schema.org/Recipe` en JSON-LD. | Analyse du HTML par LLM (lente, fragile) |
 | LLM local | **Ollama** (backend MLX sur Apple Silicon) ou **LM Studio**, via une API **compatible OpenAI** | Changer de moteur ou de modèle sans toucher au code. | Appeler llama.cpp en lib (couplage fort) |
-| Modèle LLM | **Qwen 3.6 35B-A3B** (MoE, rapide) par défaut ; **Qwen 3.6 27B** dense si la qualité l'exige | Meilleurs compromis qualité/vitesse sur 64 Go fin 2026, bonne maîtrise du français, sortie JSON fiable. À reconfirmer par un banc d'essai (phase 1). | Modèles 70B (≈ 6 tok/s, trop lents pour du volume) |
+| Modèle LLM | **Qwen 4 35B-A3B** (MoE, rapide) par défaut, voir l'[ADR 0002](docs/decisions/0002-traduction-et-modele.md) ; Qwen 3.6 35B-A3B auparavant | Meilleurs compromis qualité/vitesse sur 64 Go fin 2026, bonne maîtrise du français, sortie JSON fiable. À reconfirmer par un banc d'essai (phase 1). | Modèles 70B (≈ 6 tok/s, trop lents pour du volume) |
 | Sortie LLM | **JSON contraint par un schéma** (`schemars` → JSON Schema) | Le LLM ne produit jamais de syntaxe Cooklang : Rust la génère. Zéro erreur de syntaxe. | Demander directement du Cooklang au LLM |
 | Traduction | **LibreTranslate** (Argos Translate) en local, derrière un trait `Translator` | Hors ligne, gratuit, API HTTP simple. Interchangeable avec une traduction par le LLM. | DeepL / Google (payant, en ligne) |
 | API web | **axum** + `tower-http` | Écosystème tokio, ergonomique, performant. | actix-web |
@@ -134,53 +134,91 @@ Popote/
 
 ## 4. Service 1 — Collecteur (CLI)
 
-### Commandes envisagées
+> **Architecture détaillée** : [ADR 0001 — étapes découplées, artefacts versionnés](docs/decisions/0001-architecture-pipeline.md).
+
+### Commandes (implémentées)
 
 ```bash
-popote source add wikibooks --adapter mediawiki --url https://en.wikibooks.org
-popote source analyze https://exemple.org/recette/123   # le LLM propose une config d'adaptateur
-popote source list
+popote init                                     # crée les bases, enregistre les sources et le placard
+popote sources                                  # sources configurées et avancement de la découverte
+popote collect [-s <source>…] [-l 50]           # découvre de nouveaux items (reprend au curseur)
+popote select [-s <source>] [--max 2000]        # classe les recettes extraites et retient les N mieux notées par base
+popote run [-s <source>…] [-l 20]               # découverte + toutes les étapes jusqu'à épuisement (mode nuit)
+popote stage list                               # étapes et version courante (empreinte du prompt + modèle)
+popote stage run structure [-l 100]             # vide la file d'une seule étape
+popote stage requeue structure                  # rejoue ce qui est obsolète pour la version courante
+popote stage requeue structure --failed         # ne rejoue que les échecs (--rejected : les rejets)
+popote status                                   # ok / rejetés ou hors quota / échecs, par source × étape
+popote list | search tarte | show <id> --trace  # catalogue publié ; historique du pipeline d'un item
+popote roll oeufs jambon fromage [--seed 42]    # 🎲 le dé
+popote ingredients [--review] | ingredients merge <de> <vers> | ingredients ok <id>
+popote ingredients classify [-l 400]          # LLM : catégorie + parent générique (emmental → fromage)
+popote ingredients rebuild | ingredients prune  # re-rattache toutes les recettes (sans LLM) / purge les orphelins
+popote ingredients set fromage-blanc produit_laitier --root   # correction manuelle (ou --parent <id>)
+popote ingredients allergens                    # LLM : allergènes majeurs (en plus de ceux déduits du nom)
+popote export --out popote-v42.db               # snapshot publiable pour l'API (règles validées seulement)
 
-popote collect [--source <nom>] [--limit 100]   # découvre et aspire (reprend là où il s'était arrêté)
-popote process [--stage translate|structure|validate] [--limit 100]
-popote process --reprocess --since-prompt v3    # rejoue l'étape LLM avec un nouveau prompt
-popote run                                      # collect + process en continu (mode nuit)
-
-popote status                                   # combien de recettes à chaque étape, erreurs
-popote review                                   # revue interactive : ingrédients ambigus, recettes douteuses
-popote ingredients merge "jambon blanc" jambon  # gestion du dictionnaire
-popote export --out popote-v42.db               # snapshot publiable pour l'API
+# Alternatives d'ingrédients (Phase 8)
+popote show <id> --without glucose,oeufs        # recette adaptée à l'affichage, jamais enregistrée
+popote show <id> --diet vegan [--have compote]  # régimes : sans-oeuf, sans-gluten, sans-lactose, vegetarien…
+popote roll oeufs farine --diet sans-lactose    # le dé remplace ce que le régime interdit
+popote roll chocolat oeufs --no-substitutes     # dé sans adaptations
+popote substitutes load                         # charge data/substitutions/*.toml (règles relues, versionnées)
+popote substitutes list [--from beurre] [--status proposed]
+popote substitutes add glucose sucre --roles sucrant --exclude caramel --confidence 0.85
+popote substitutes propose [-l 200]             # le LLM propose des règles pour les ingrédients fréquents
+popote substitutes review --open                # page web locale de relecture (valider / corriger / rejeter)
+popote substitutes stats                        # couverture des rôles, règles par statut
 ```
+
+Pas encore implémenté : `source analyze` (le LLM propose une config d'adaptateur) et `review` (TUI de revue). Démo : [`demo/prepare.sh`](demo/prepare.sh) puis [`demo/demo.sh`](demo/demo.sh).
 
 ### Adaptateurs de source
 
 Plutôt qu'un LLM qui analyse chaque page, chaque famille de source a un **adaptateur** (trait `Source`) :
 
-| Adaptateur | Sources typiques | Découverte | Curseur |
-|---|---|---|---|
-| `jsonld` | Sites qui publient `schema.org/Recipe` | Sitemap XML | Dernière URL / date du sitemap |
-| `mediawiki` | Wikibooks Cookbook, Wikilivres | API MediaWiki (catégories) | `continue` token |
-| `themealdb` | TheMealDB | Liste par lettre / catégorie | Dernier `idMeal` |
-| `cooklang-git` | Dépôts GitHub de `.cook`, Cooklang Federation | API de recherche / feeds | SHA du dernier commit |
-| `huggingface` | Jeux de données (ex. `gossminn/wikibooks-cookbook`) | Fichier JSON | Index de ligne |
+| Adaptateur | Sources typiques | Découverte | Curseur | Signal de classement |
+|---|---|---|---|---|
+| `jsonld` | Sites qui publient `schema.org/Recipe` | Sitemap XML | Dernière URL / date du sitemap | `aggregateRating` (`ratingValue`, `ratingCount`) |
+| `mediawiki` | Wikibooks Cookbook, Wikilivres | API MediaWiki (catégories) | `continue` token | Pages vues sur 12 mois (API Wikimedia Pageviews) |
+| `themealdb` | TheMealDB | Liste par lettre / catégorie | Dernier `idMeal` | Aucun (base de quelques centaines : tout est pris) |
+| `cooklang-git` | Dépôts GitHub de `.cook`, Cooklang Federation | API de recherche / feeds | SHA du dernier commit | Étoiles du dépôt, puis pré-score |
+| `huggingface` | Jeux de données (ex. `gossminn/wikibooks-cookbook`) | Fichier JSON | Index de ligne | Colonnes de note / d'avis déclarées dans la config de la source, sinon pré-score |
 
-`popote source analyze` utilise le LLM **une seule fois par source** pour proposer la correspondance des champs ; tu valides le TOML généré dans `sources/`.
+`popote source analyze` utilise le LLM **une seule fois par source** pour proposer la correspondance des champs (y compris les champs de note) ; tu valides le TOML généré dans `sources/`.
+
+### Sélection : 2 000 recettes au plus par base
+
+Pour limiter le volume (et le temps de calcul du LLM), on ne traite que **les 2 000 recettes les mieux notées de chaque base**. Les étapes peu coûteuses (`fetched`, `extracted`) portent sur toute la base ; les étapes coûteuses (traduction, LLM) ne portent que sur les recettes retenues.
+
+- **Unité du plafond** : une base, au sens du [recensement](docs/bases-de-recettes-par-pays.md). Une base multi-pays compte comme **une base par pays** (ex. un fichier CulturalGround par pays, une cuisine nationale du Wikibooks Cookbook), pour qu'un pays ne mange pas le quota des autres.
+- **Petites bases** : si une base compte 2 000 recettes ou moins, elle est prise en entier et le classement ne sert qu'à l'ordre de traitement.
+- **Classement**, du signal le plus fiable au moins fiable (le premier disponible est utilisé) :
+  1. **Note moyenne des utilisateurs**, corrigée par le nombre d'avis (moyenne bayésienne, pour qu'une seule note de 5/5 ne passe pas devant 4,7/5 sur 800 avis) :
+     `score = (v / (v + m)) × R + (m / (v + m)) × C`
+     avec `R` la note de la recette ramenée sur [0, 1], `v` son nombre d'avis, `C` la note moyenne de la base et `m` le nombre médian d'avis par recette de la base.
+  2. **Signal de popularité** sans note : « j'aime », favoris, pages vues, étoiles du dépôt (classement sur `log(1 + n)`).
+  3. **Pré-score de qualité** calculé par Rust sur l'extraction, sans LLM : présence des quantités, des temps, des portions, nombre d'étapes et d'ingrédients raisonnable. C'est le seul critère pour les livres anciens et les wikis sans statistiques.
+- **Remplacement** : le quota compte les recettes **publiées**. Si une recette retenue est rejetée (doublon, qualité insuffisante) ou échoue définitivement, la suivante dans le classement prend sa place.
+- **Rien n'est jeté** : les recettes hors quota passent à l'état `skipped` avec leur brut. Relever le plafond (`popote select --max 3000`) les reprend sans recollecter.
 
 ### Pipeline de traitement
 
 Chaque recette avance dans une machine à états stockée en base. Chaque étape est **idempotente** : on peut interrompre et reprendre à tout moment.
 
 ```
-discovered ─▶ fetched ─▶ extracted ─▶ translated ─▶ structured ─▶ validated ─▶ published
-                │            │             │              │             │
-                └────────────┴─────────────┴──────────────┴─────────────┴──▶ failed (avec raison, rejouable)
-                                                                         └──▶ rejected (qualité insuffisante, doublon)
+discovered ─▶ fetched ─▶ extracted ─▶ selected ─▶ translated ─▶ structured ─▶ validated ─▶ published
+                │            │            │             │              │             │
+                │            │            └──▶ skipped (hors quota, repêchable)       │
+                └────────────┴─────────────────────────┴──────────────┴─────────────┴──▶ failed (avec raison, rejouable)
+                                                                                      └──▶ rejected (qualité insuffisante, doublon)
 ```
 
 | Étape | Ce qu'elle fait | Outil |
 |---|---|---|
 | `fetched` | Télécharge et stocke le **brut** (+ hash SHA-256 pour détecter les changements). | `reqwest` |
-| `extracted` | Extrait titre, ingrédients, étapes, temps, portions dans la langue source. | Adaptateur |
+| `extracted` | Extrait titre, ingrédients, étapes, temps, portions dans la langue source, ainsi que la **note, le nombre d'avis ou la popularité** quand la source les fournit. | Adaptateur |
+| `selected` | Classe les recettes extraites de chaque base et retient les **2 000 premières** ; les autres passent en `skipped`. Remplace les recettes `rejected` ou `failed` par les suivantes du classement. | `popote-core` |
 | `translated` | Traduit vers le français (si la source n'est pas en français). | `Translator` |
 | `structured` | Le LLM nettoie, corrige, normalise : nom canonique des ingrédients, quantités, unités, étapes reformulées, tags, difficulté. **Sortie JSON** validée par schéma. | LLM local |
 | `validated` | Rust génère le `.cook`, le **reparse** avec `cooklang`, vérifie la cohérence (chaque ingrédient est utilisé dans une étape, unités converties en métrique…). En cas d'échec : retour au LLM avec l'erreur (3 essais max). | `cooklang` |
@@ -212,43 +250,44 @@ Rust transforme `{i1}` en `@farine de sarrasin{125%g}`, ce qui donne un `.cook` 
 
 ### Configuration (`popote.toml`)
 
+Fichier complet et commenté : [`popote.example.toml`](popote.example.toml), à copier en `popote.toml` (non versionné). Extrait :
+
 ```toml
-[database]
-path = "data/popote.db"
+[paths]
+pipeline_db = "data/pipeline.db"   # état du pipeline : items, artefacts, file de tâches
+blobs       = "data/blobs"         # bruts et sorties d'étapes (zstd, adressés par contenu)
+catalog     = "data/popote.db"     # base publiée
 
 [llm]
-# n'importe quel serveur compatible OpenAI
-base_url   = "http://localhost:11434/v1"   # Ollama ; LM Studio : http://localhost:1234/v1
-model      = "qwen3.6:35b-a3b"
-temperature = 0.2
-max_retries = 3
-prompt_version = "v1"
+dialect     = "ollama"             # "ollama" (API native, mode réflexion désactivé) | "openai"
+base_url    = "http://localhost:11434"
+model       = "qwen4:35b-a3b"
+constrained = false                # sortie JSON contrainte (non supportée par les runners MLX d'Ollama)
+parallel    = 2
+structure_prompt = "v2"            # prompts/structure.v2.md ; l'empreinte du fichier entre dans la version d'étape
 
 [translation]
-provider = "libretranslate"                 # "libretranslate" | "llm" | "none"
-base_url = "http://localhost:5000"
+provider = "llm"                   # "none" | "llm" (LibreTranslate : à venir)
 
 [collect]
-user_agent = "PopoteBot/0.1 (+contact@exemple.fr)"
-requests_per_second = 1
-respect_robots_txt = true
+user_agent = "PopoteBot/0.1 (+https://github.com/GuillaumeEscande/popote)"
+requests_per_second = 1.0          # par hôte
+
+[select]
+max_recipes_per_source = 2000      # décision D10
+split_by = "country"
 
 [[sources]]
-name    = "wikibooks-cookbook"
-adapter = "mediawiki"
-url     = "https://en.wikibooks.org/w/api.php"
-category = "Category:Recipes"
-lang    = "en"
+name    = "wikilivres"
+adapter = "mediawiki"              # metro | mediawiki | sitemap (+ schema.org, option Wayback)
+api     = "https://fr.wikibooks.org/w/api.php"
+prefix  = "Livre de cuisine/"
+rank_by = "pageviews"              # auto | rating | popularity | pageviews | prescore
+lang    = "fr"
 license = "CC BY-SA 4.0"
-
-[[sources]]
-name    = "themealdb"
-adapter = "themealdb"
-url     = "https://www.themealdb.com/api/json/v1/1"
-lang    = "en"
-license = "TheMealDB — usage dev uniquement (voir §8)"
-enabled = false
 ```
+
+Adaptateurs prévus mais pas encore écrits : `huggingface` (avec `rating_field`, `rating_count_field`, `rating_scale`), `themealdb` et `cooklang-git`.
 
 ### Normalisation des ingrédients
 
@@ -263,6 +302,8 @@ Il s'agit du point le plus délicat du projet, car la correspondance « j'ai des
 Ordre de grandeur sur le M5 64 Go : ~1 000 tokens générés par recette.
 - Qwen 3.6 27B dense (~25 tok/s) : ~40 s/recette, soit ~2 000 recettes/jour.
 - Qwen 3.6 35B-A3B (MoE) : nettement plus rapide.
+
+Avec le plafond de 2 000 recettes par base, une base pleine représente donc **environ une nuit et une journée** de traitement avec le modèle dense, moins avec le MoE. Une vingtaine de bases retenues donnent quelques dizaines de milliers de recettes, soit quelques semaines de calcul.
 
 À mesurer en phase 1.
 
@@ -367,7 +408,13 @@ CREATE TABLE raw_items (
   extracted_json   TEXT,
   translated_json  TEXT,
   structured_json  TEXT,
-  stage         TEXT NOT NULL,        -- discovered | fetched | extracted | ... | failed | rejected
+  country       TEXT,                 -- pays (ISO 3166-1), pour le plafond des bases multi-pays
+  rating        REAL,                 -- note moyenne ramenée sur [0, 1], si la source en a une
+  rating_count  INTEGER,              -- nombre d'avis
+  popularity    INTEGER,              -- « j'aime », favoris, pages vues… si pas de note
+  rank_score    REAL,                 -- score de classement calculé par `popote select`
+  rank          INTEGER,              -- rang dans sa base (1 = meilleure)
+  stage         TEXT NOT NULL,        -- discovered | fetched | extracted | selected | skipped | ... | failed | rejected
   error         TEXT,
   attempts      INTEGER NOT NULL DEFAULT 0,
   prompt_version TEXT,
@@ -387,6 +434,7 @@ CREATE TABLE recipes (
   cook_min      INTEGER,
   difficulty    TEXT,
   quality       REAL,
+  source_rating REAL,                 -- note d'origine sur [0, 1] (peut entrer dans le score de tirage)
   author        TEXT,
   source_url    TEXT,
   license       TEXT NOT NULL,
@@ -430,6 +478,8 @@ La base **publiée** (snapshot vers l'API et le mobile) ne contient que `recipes
 
 ## 8. Sources de recettes et licences
 
+**Sources configurées** (`popote.example.toml`) : METRO (data.gouv), Wikilivres, Wikisource « 350 recettes », Cuisine Libre (Internet Archive), Wikibooks en/de/it/es/pt/pl, PyThaiNLP thai_food (CC0). Le jeu Hugging Face RecetasSomosNLP est configuré mais **désactivé** : licence des contenus d'origine à vérifier. Recensement complet : [docs/bases-de-recettes-par-pays.md](docs/bases-de-recettes-par-pays.md).
+
 | Source | Langue | Licence | Usage prévu |
 |---|---|---|---|
 | [Wikibooks Cookbook](https://en.wikibooks.org/wiki/Cookbook:Table_of_Contents) (+ dump [HF `gossminn/wikibooks-cookbook`](https://huggingface.co/datasets/gossminn/wikibooks-cookbook)) | EN | CC BY-SA 4.0 | ✅ Source principale de départ |
@@ -440,6 +490,8 @@ La base **publiée** (snapshot vers l'API et le mobile) ne contient que `recipes
 | Wikisource (livres anciens, domaine public) | FR | Domaine public | 🔍 Style daté, à moderniser par le LLM |
 | RecipeNLG, Recipe1M+ | EN | inconnue / recherche | ❌ Exclus |
 | Marmiton, 750g, etc. | FR | propriétaire | ❌ Exclus |
+
+Le [recensement par pays](docs/bases-de-recettes-par-pays.md) liste toutes les bases connues et, pour les principales, le critère utilisé pour retenir leurs 2 000 meilleures recettes.
 
 **Obligations CC BY-SA** : chaque recette garde l'auteur, l'URL source et la licence, affichés dans l'appli ; la base dérivée est elle-même diffusée sous **CC BY-SA 4.0**.
 
@@ -464,8 +516,7 @@ brew install sqlite
 # LLM local : Ollama (ou LM Studio, au choix)
 brew install ollama
 ollama serve &                       # API sur http://localhost:11434
-ollama pull qwen3.6:35b-a3b          # modèle par défaut (MoE, rapide)
-ollama pull qwen3.6:27b              # modèle dense, pour comparaison
+ollama pull qwen4:35b-a3b            # modèle par défaut (MoE, rapide)
 
 # Traduction locale : LibreTranslate (Python ≥ 3.10)
 pipx install libretranslate
@@ -480,7 +531,7 @@ libretranslate --load-only en,fr     # API sur http://localhost:5000
 ```bash
 # Le LLM répond-il en JSON contraint ?
 curl -s http://localhost:11434/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "qwen3.6:35b-a3b",
+  "model": "qwen4:35b-a3b",
   "messages": [{"role":"user","content":"Donne 2 ingrédients d une crêpe"}],
   "response_format": {"type":"json_schema","json_schema":{"name":"x","schema":{
     "type":"object","properties":{"ingredients":{"type":"array","items":{"type":"string"}}},
@@ -492,16 +543,20 @@ curl -s -X POST http://localhost:5000/translate -H 'Content-Type: application/js
   -d '{"q":"Whisk the eggs and fold in the flour.","source":"en","target":"fr"}'
 ```
 
-### Initialiser le workspace (phase 0)
+### Lancer le collecteur
 
 ```bash
-cargo new --lib crates/popote-core
-cargo new --lib crates/popote-db
-cargo new --bin crates/popote-collector
-cargo new --bin crates/popote-api
-cp popote.example.toml popote.toml
-cargo run -p popote-collector -- --help
+cargo build --release
+cp popote.example.toml popote.toml        # puis ajuster (modèle, plafond de sélection…)
+./target/release/popote init               # bases + sources + placard
+./target/release/popote run -s metro -l 5  # premier essai de bout en bout (~1 min)
+./target/release/popote status
+./target/release/popote roll oeufs jambon fromage
 ```
+
+Pour une démo complète : `./demo/prepare.sh` (remplit le catalogue, reprenable) puis `./demo/demo.sh` (`--live` pour traiter 2 recettes en direct, `--auto` sans pauses).
+
+Tests : `cargo test --workspace`. Ils incluent un test de bout en bout du pipeline avec une source et un LLM simulés : quota, remplacement d'un doublon, idempotence et rejeu après un changement de prompt.
 
 ---
 
@@ -510,26 +565,27 @@ cargo run -p popote-collector -- --help
 Chaque phase se termine par un **livrable démontrable**. Les cases ⚖️ signalent une décision à prendre (détaillée au §11 et à consigner dans `docs/decisions/`).
 
 ### Phase 0 — Fondations (≈ 1 semaine)
-- [ ] Workspace Cargo, CI locale (`cargo fmt`, `clippy`, `test`), `.gitignore`, licences.
-- [ ] ⚖️ D1 `sqlx` ou `rusqlite`.
-- [ ] `popote-db` : migrations du schéma §7.
-- [ ] `popote-core` : types `Recipe`, `Ingredient`, intégration du crate `cooklang` (parse et génération).
-- [ ] Squelette de la CLI `popote` avec `clap` et chargement de `popote.toml`.
+- [x] Workspace Cargo, CI locale (`cargo fmt`, `clippy`, `test`), `.gitignore`, licences.
+- [x] ⚖️ D1 `sqlx` ou `rusqlite`.
+- [x] ~~`popote-db`~~ → `popote-store` (état du pipeline) + `popote-catalog` (base publiée), voir l'[ADR 0001](docs/decisions/0001-architecture-pipeline.md).
+- [x] `popote-core` : contrats, intégration du crate `cooklang` (génération + relecture), réparation des sorties LLM.
+- [x] Squelette de la CLI `popote` avec `clap` et chargement de `popote.toml`.
 - **Livrable** : `popote status` lit une base vide et affiche les compteurs.
 
 ### Phase 1 — Banc d'essai LLM et traduction (≈ 1 semaine) — *la plus importante*
 - [ ] 50 recettes de référence (EN) choisies à la main dans Wikibooks, avec le résultat attendu en français.
-- [ ] Client LLM compatible OpenAI avec `response_format` JSON Schema (`schemars`).
-- [ ] Trait `Translator` + implémentations `libretranslate`, `llm`, `none`.
+- [x] Client LLM (dialectes `ollama` et `openai`, schéma `schemars`, sortie contrainte optionnelle : indisponible sur les runners MLX).
+- [x] Stratégies de traduction `none`, `llm` et `structure` (fusionnée, retenue). `libretranslate` : non nécessaire.
 - [ ] Comparer : (a) LibreTranslate puis LLM, (b) LLM seul ; modèle 27B dense vs 35B-A3B. Mesurer qualité, vitesse et taux de JSON valide.
-- [ ] ⚖️ D2 Stratégie de traduction. ⚖️ D3 Modèle par défaut.
+- [x] ⚖️ D2 et D3 tranchées : voir l'[ADR 0002](docs/decisions/0002-traduction-et-modele.md).
 - **Livrable** : rapport `docs/decisions/0002-llm-benchmark.md` avec des chiffres.
 
 ### Phase 2 — Pipeline de collecte de bout en bout (≈ 2 semaines)
-- [ ] Trait `Source` + adaptateur `huggingface` (dump Wikibooks, le plus simple), puis `mediawiki`.
-- [ ] Machine à états, curseurs, reprise après interruption, nouvelles tentatives.
-- [ ] Étapes `extract`, `translate`, `structure`, `validate` (génération du `.cook` et reparse).
-- [ ] `popote run` en tâche de fond (mode nuit) + journal `tracing`.
+- [x] Trait `Source` + adaptateurs `mediawiki`, `metro`, `sitemap` (schema.org, option Wayback). `huggingface` : à faire.
+- [x] Machine à états, curseurs, reprise après interruption, nouvelles tentatives.
+- [x] Étapes `extract`, `translate`, `structure`, `validate` (génération du `.cook` et reparse).
+- [x] Étape `select` : lecture des notes, pré-score, classement, plafond de 2 000 par base, remplacement des rejetées.
+- [x] `popote run` en tâche de fond (mode nuit) + journal `tracing`.
 - **Livrable** : 100 recettes Wikibooks en français, au format `.cook` valide, dans `popote.db`.
 
 ### Phase 3 — Ingrédients et qualité (≈ 2 semaines)
@@ -561,10 +617,20 @@ Chaque phase se termine par un **livrable démontrable**. Les cases ⚖️ signa
 - **Livrable** : appli installable sur ton téléphone (TestFlight / APK).
 
 ### Phase 7 — Enrichissement continu
-- [ ] Nouvelles sources (Wikilivres FR, Cooklang Federation filtrée, Wikisource).
-- [ ] Adaptateur `jsonld` générique + `popote source analyze`.
+- [x] Nouvelles sources : Wikilivres FR, Wikisource, Cuisine Libre (Internet Archive), METRO, Wikibooks en/de/it/es/pt/pl, Hugging Face (thai_food). Cooklang Federation : à faire.
+- [x] Adaptateur générique schema.org (`sitemap`, JSON-LD et microdonnées). `popote source analyze` : à faire.
 - [ ] Fonctionnalités fun : verrouillage, relances limitées, mode défi, favoris.
 - [ ] Publication de la base (CC BY-SA) et de l'appli sur les stores.
+
+### Phase 8 — Alternatives d'ingrédients (après une base d'ingrédients solide)
+Proposer des remplacements quand il manque un ingrédient (glucose → sucre, farine → courgette dans un gâteau…), dans le tirage comme sur la fiche recette. Spécification : [docs/features/alternatives-ingredients.md](docs/features/alternatives-ingredients.md).
+- [x] Rôle de chaque ingrédient dans la recette : étape `annotate` dédiée (prompt court, ne relance pas `structure`).
+- [x] Table `substitutions` (ratio, rôles, plats, techniques exclues, confiance, conséquence) + 124 règles manuelles (`data/substitutions/base.toml`).
+- [x] `popote-core::substitute` (`alternatives`, `adapt`) + intégration au dé.
+- [x] Règles proposées par le LLM puis relues dans une page web locale (`popote substitutes propose/review`).
+- [x] Allergènes (14 allergènes majeurs : déduits du nom + LLM) et régimes (`--diet`).
+- [ ] Appli mobile : écran de remplacement, réglages (8.6) ; adaptation complète par le LLM (8.7).
+- **Livrable** : `popote roll` et l'appli proposent des adaptations fiables, affichées avec leurs conséquences.
 
 ---
 
@@ -573,14 +639,20 @@ Chaque phase se termine par un **livrable démontrable**. Les cases ⚖️ signa
 | # | Décision | Options | Recommandation actuelle | Quand |
 |---|---|---|---|---|
 | D1 | Accès SQLite | `sqlx` / `rusqlite` | `rusqlite` pour la CLI et le mobile (synchrone, simple, compile partout) ; `sqlx` acceptable côté API | Phase 0 |
-| D2 | Traduction | Outil dédié puis LLM / LLM seul | Trancher par le banc d'essai | Phase 1 |
-| D3 | Modèle LLM | Qwen 3.6 35B-A3B / 27B dense / autre | 35B-A3B si la qualité suit | Phase 1 |
+| D2 | Traduction | Outil dédié puis LLM / LLM seul | ✅ **Décidé** : traduction fusionnée dans `structure` (un seul appel LLM), voir l'[ADR 0002](docs/decisions/0002-traduction-et-modele.md) | — |
+| D3 | Modèle LLM | Qwen 4 35B-A3B / Qwen 3.6 35B-A3B / autre | ✅ **Décidé** : Qwen 4 35B-A3B (12/2026), `think: false`, sortie validée et relancée (pas de JSON contraint sur MLX) | — |
 | D4 | Placard par défaut | — | sel, poivre, huile, beurre, farine, sucre, lait, ail, oignon | Phase 3 |
 | D5 | Hébergement de l'API | VPS / PaaS / auto-hébergé | Le plus simple possible : la base est en lecture seule | Phase 5 |
 | D6 | Framework mobile | Flutter + flutter_rust_bridge / natif + UniFFI / React Native | Flutter | Phase 6 |
 | D7 | Plateformes | iOS / Android / les deux | — | Phase 6 |
 | D8 | Licence du code | MIT / Apache-2.0 / AGPL | MIT ou Apache-2.0 (code), CC BY-SA 4.0 (données) | Phase 0 |
 | D9 | Langue des identifiants | Code et schéma en anglais, contenu en français | Code en anglais, données en français | Phase 0 |
+| D10 | Volume par base | Tout prendre / plafond | ✅ **Décidé** : 2 000 recettes au plus par base (par pays pour une base multi-pays), les mieux notées | — |
+| D11 | Classement des bases sans note | Popularité / pré-score / tirage aléatoire | Popularité si disponible, sinon pré-score de qualité | Phase 2 |
+| D12 | Origine des règles d'alternatives | Manuelles / LLM + relecture / LLM seul | ✅ **Décidé** : règles manuelles versionnées + propositions du LLM relues dans une page web locale ; rien n'est publié sans validation | — |
+| D13 | Contexte d'une alternative | Rôle seul / + type de plat / + technique | ✅ **Décidé** : rôle (étape `annotate`) + type de plat ; techniques exclues | — |
+| D14 | Affichage d'une recette adaptée | Suggestion / recette réécrite | ✅ **Décidé** : réécrite à l'affichage (`adapt`), jamais stockée | — |
+| D15 | Alternatives dans le tirage | Par défaut / sur demande | ✅ **Décidé** : par défaut, confiance ≥ 0,6, 2 remplacements au maximum (`[substitutes]`) | — |
 
 Format conseillé pour les ADR (`docs/decisions/NNNN-titre.md`) : **Contexte → Options → Décision → Conséquences**.
 
@@ -591,5 +663,8 @@ Format conseillé pour les ADR (`docs/decisions/NNNN-titre.md`) : **Contexte →
 - **Cooklang** : langage de balisage texte pour recettes ([cooklang.org](https://cooklang.org)). `@ingrédient{qté%unité}`, `#ustensile{}`, `~{durée%unité}`.
 - **Placard de base** : ingrédients supposés toujours disponibles, ignorés dans la correspondance.
 - **Ingrédient canonique** : identifiant unique d'un ingrédient (`oeuf`) auquel se rattachent tous ses alias.
+- **Plafond par base** : nombre maximal de recettes retenues dans une base (2 000), choisies par note puis popularité puis pré-score.
+- **Moyenne bayésienne** : note moyenne tirée vers la moyenne de la base quand une recette a peu d'avis.
+- **Pré-score** : note de complétude calculée sans LLM sur la recette extraite, utilisée pour classer les bases sans note.
 - **Snapshot / delta** : copie complète de la base publiée / différences depuis une version donnée.
 - **MoE** (*Mixture of Experts*) : architecture de LLM qui n'active qu'une partie de ses paramètres à chaque token, d'où une génération plus rapide.

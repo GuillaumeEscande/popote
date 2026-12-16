@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Popote · Relecture</title>
+<style>
+:root {
+  --bg: #faf8f5; --surface: #ffffff; --surface-2: #f2efea; --text: #23201c; --muted: #6f675d;
+  --border: #e3ddd4; --accent: #b4532a; --accent-soft: #f7e6dc;
+  --ok: #2f7d4f; --ok-soft: #e1f1e7; --ko: #b3261e; --ko-soft: #f8e1df; --warn: #8a5a00; --warn-soft: #fbefd5;
+  --focus: #2b62c9; --radius: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1a1816; --surface: #23201d; --surface-2: #2c2925; --text: #eeeae4; --muted: #a59c90;
+    --border: #3a3631; --accent: #e08a5f; --accent-soft: #3b2a20;
+    --ok: #6cc58f; --ok-soft: #1f3528; --ko: #f08a80; --ko-soft: #3d2220; --warn: #e6b450; --warn-soft: #3a3020;
+    --focus: #7aa7ff;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #1a1816; --surface: #23201d; --surface-2: #2c2925; --text: #eeeae4; --muted: #a59c90;
+  --border: #3a3631; --accent: #e08a5f; --accent-soft: #3b2a20;
+  --ok: #6cc58f; --ok-soft: #1f3528; --ko: #f08a80; --ko-soft: #3d2220; --warn: #e6b450; --warn-soft: #3a3020;
+  --focus: #7aa7ff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
+.bar { max-width: 980px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+h1 { font-size: 18px; margin: 0 8px 0 0; }
+h1 span { color: var(--accent); }
+.tabs { display: flex; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 999px; }
+.tabs button { border: 0; background: transparent; color: var(--muted); padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; }
+.tabs button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+.tabs b { font-weight: 600; margin-left: 4px; }
+input[type=search] { flex: 1; min-width: 160px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+label.toggle { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.help { max-width: 980px; margin: 0 auto; padding: 0 16px 10px; color: var(--muted); font-size: 12.5px; }
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: 11.5px; background: var(--surface); }
+main { max-width: 980px; margin: 0 auto; padding: 14px 16px 80px; display: grid; gap: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 10px; }
+.card.sel { outline: 2px solid var(--focus); outline-offset: 1px; }
+.card.approved { border-left: 4px solid var(--ok); }
+.card.rejected { border-left: 4px solid var(--ko); opacity: .78; }
+.head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
+.swap { font-size: 17px; font-weight: 600; }
+.swap .arrow { color: var(--accent); margin: 0 6px; }
+.to { border: 1px dashed transparent; border-radius: 6px; padding: 0 3px; background: transparent; color: inherit; font: inherit; font-weight: 600; width: auto; min-width: 4ch; }
+.to:hover, .to:focus { border-color: var(--border); background: var(--surface-2); outline: none; }
+.meta { color: var(--muted); font-size: 13px; }
+.badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.badge.approved { background: var(--ok-soft); color: var(--ok); }
+.badge.rejected { background: var(--ko-soft); color: var(--ko); }
+.badge.proposed { background: var(--accent-soft); color: var(--accent); }
+.warn { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; }
+.field { display: grid; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.field input, .field textarea { font: inherit; font-size: 14px; color: var(--text); background: var(--surface-2); border: 1px solid transparent; border-radius: 7px; padding: 5px 8px; width: 100%; }
+.field input:focus, .field textarea:focus { border-color: var(--focus); outline: none; background: var(--surface); }
+.field textarea { resize: vertical; min-height: 34px; }
+.wide { grid-column: 1 / -1; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { font-size: 12.5px; border: 1px solid var(--border); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 2px 9px; cursor: pointer; }
+.chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chip.ex.on { background: var(--ko-soft); border-color: var(--ko); color: var(--ko); }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details[open] summary { margin-bottom: 8px; }
+.ctx { display: grid; gap: 8px; }
+.ctx h4 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.examples { font-size: 13px; color: var(--muted); }
+.examples i { color: var(--text); font-style: normal; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button.act { font: inherit; font-size: 14px; border-radius: 8px; padding: 6px 14px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+button.ko { color: var(--ko); border-color: var(--ko); }
+button.act:focus-visible, .chip:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.saved { color: var(--ok); font-size: 13px; }
+.err { color: var(--ko); font-size: 13px; }
+.empty { text-align: center; color: var(--muted); padding: 60px 0; }
+.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.show { opacity: .95; }
+@media (max-width: 600px) { .grid { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Popote · <span>relecture des remplacements</span></h1>
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <input type="search" id="q" placeholder="Filtrer : ingrédient, conséquence…" aria-label="Filtrer">
+    <label class="toggle"><input type="checkbox" id="manual"> règles manuelles</label>
+  </div>
+  <div class="help">
+    <kbd>j</kbd>/<kbd>k</kbd> suivante / précédente · <kbd>a</kbd> valider · <kbd>r</kbd> rejeter · <kbd>u</kbd> remettre à relire ·
+    les champs modifiés sont enregistrés en quittant le champ. Rien n'est publié dans le snapshot avant validation.
+  </div>
+</header>
+<main id="list" aria-live="polite"></main>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+const STATUS = [["proposed", "À relire"], ["approved", "Validées"], ["rejected", "Rejetées"], ["all", "Toutes"]];
+const LABEL = { proposed: "à relire", approved: "validée", rejected: "rejetée" };
+let META = { roles: [], techniques: [], courses: [] };
+let RULES = [];
+let tab = "proposed";
+let sel = 0;
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const human = (s) => String(s).replace(/_/g, " ");
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function visible() {
+  const q = $("#q").value.trim().toLowerCase();
+  const manual = $("#manual").checked;
+  return RULES.filter((r) =>
+    (manual || r.origin === "llm") &&
+    (tab === "all" || r.status === tab) &&
+    (!q || [r.from_name, r.to_name, r.consequence, r.adjustments, r.from_id, r.to_id].join(" ").toLowerCase().includes(q)));
+}
+
+function renderTabs() {
+  const manual = $("#manual").checked;
+  const pool = RULES.filter((r) => manual || r.origin === "llm");
+  $("#tabs").innerHTML = STATUS.map(([k, l]) => {
+    const n = k === "all" ? pool.length : pool.filter((r) => r.status === k).length;
+    return `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-tab="${k}">${l}<b>${n}</b></button>`;
+  }).join("");
+}
+
+function chips(kind, all, selected, cls = "") {
+  return `<div class="chips">${all.map((v) =>
+    `<button type="button" class="chip ${cls} ${selected.includes(v) ? "on" : ""}" data-kind="${kind}" data-v="${v}" aria-pressed="${selected.includes(v)}">${esc(human(v))}</button>`).join("")}</div>`;
+}
+
+function card(r, i) {
+  const ro = r.origin !== "llm";
+  const dis = ro ? "disabled" : "";
+  const unit = r.unit_to ? `${r.ratio} ${esc(r.unit_to)} pour 1 ${esc(r.unit_from || "pièce")}` : `× ${r.ratio}`;
+  const ex = (r.examples || []).map((e) => `<i>${esc(e.title)}</i>${e.role ? ` (${esc(human(e.role))})` : ""}`).join(" · ");
+  return `<article class="card ${r.status} ${i === sel ? "sel" : ""}" data-i="${i}" data-id="${r.id}">
+    <div class="head">
+      <div class="swap">${esc(r.from_name)}<span class="arrow">→</span><input class="to" data-f="to_name" value="${esc(r.to_name)}" size="${Math.max(4, r.to_name.length)}" aria-label="Remplacement" ${dis}></div>
+      <span class="badge ${r.status}">${LABEL[r.status]}</span>
+      <span class="meta">${r.uses} recette${r.uses > 1 ? "s" : ""} · ${unit} · ${r.origin === "llm" ? "proposée par le LLM" : "règle manuelle"} · niveau ${r.level}</span>
+    </div>
+    ${r.introduces.length ? `<div class="warn">⚠️ Introduit : ${r.introduces.map(esc).join(", ")}</div>` : ""}
+    <div class="grid">
+      <label class="field">Ratio<input type="number" step="any" min="0" data-f="ratio" value="${r.ratio}" ${dis}></label>
+      <label class="field">Unité d'origine<input data-f="unit_from" value="${esc(r.unit_from || "")}" placeholder="pièce" ${dis}></label>
+      <label class="field">Unité du remplacement<input data-f="unit_to" value="${esc(r.unit_to || "")}" placeholder="même unité" ${dis}></label>
+      <label class="field">Part max. (%)<input type="number" min="0" max="100" data-f="max_share" value="${r.max_share ? Math.round(r.max_share * 100) : ""}" placeholder="100" ${dis}></label>
+      <label class="field">Confiance<input type="number" step="0.05" min="0" max="1" data-f="confidence" value="${r.confidence.toFixed(2)}" ${dis}></label>
+      <label class="field wide">Conséquence affichée<textarea data-f="consequence" rows="1" ${dis}>${esc(r.consequence || "")}</textarea></label>
+      <label class="field wide">Ajustements<textarea data-f="adjustments" rows="1" placeholder="aucun" ${dis}>${esc(r.adjustments || "")}</textarea></label>
+    </div>
+    <details ${r.roles || r.courses || r.excluded_techniques.length ? "open" : ""}>
+      <summary>Contexte : ${r.roles ? "rôles " + r.roles.map(human).join(", ") : "tous les rôles"} · ${r.courses ? r.courses.map(human).join(", ") : "tous les plats"}${r.excluded_techniques.length ? " · sauf " + r.excluded_techniques.map(human).join(", ") : ""}</summary>
+      <div class="ctx">
+        <h4>Rôles où la règle s'applique (aucun = tous)</h4>${chips("roles", META.roles, r.roles || [])}
+        <h4>Types de plat (aucun = tous)</h4>${chips("courses", META.courses, r.courses || [])}
+        <h4>Techniques exclues</h4>${chips("excluded_techniques", META.techniques, r.excluded_techniques, "ex")}
+      </div>
+    </details>
+    ${ex ? `<div class="examples">Dans : ${ex}</div>` : ""}
+    ${r.note ? `<div class="meta">${esc(r.note)}</div>` : ""}
+    <div class="actions">
+      ${ro ? `<span class="meta">Règle manuelle : à modifier dans data/substitutions/*.toml</span>` : `
+      <button class="act ok" data-status="approved">Valider <kbd>a</kbd></button>
+      <button class="act ko" data-status="rejected">Rejeter <kbd>r</kbd></button>
+      ${r.status !== "proposed" ? `<button class="act" data-status="proposed">Remettre à relire</button>` : ""}`}
+      <span class="state"></span>
+    </div>
+  </article>`;
+}
+
+function render(keepScroll) {
+  renderTabs();
+  const v = visible();
+  sel = Math.min(sel, Math.max(0, v.length - 1));
+  $("#list").innerHTML = v.length ? v.map(card).join("") : `<p class="empty">Rien ici. ${tab === "proposed" ? "Lancer <code>popote substitutes propose</code> pour obtenir des propositions." : ""}</p>`;
+  if (!keepScroll) focusSel(false);
+}
+
+function focusSel(scroll = true) {
+  document.querySelectorAll(".card").forEach((c) => c.classList.toggle("sel", +c.dataset.i === sel));
+  const c = document.querySelector(`.card[data-i="${sel}"]`);
+  if (c && scroll) c.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+async function patch(id, body, el) {
+  const card = el.closest(".card");
+  const state = $(".state", card);
+  try {
+    const r = await api(`/api/rules/${id}`, body);
+    const i = RULES.findIndex((x) => x.id === id);
+    RULES[i] = r;
+    state.className = "state saved"; state.textContent = "Enregistré";
+    return r;
+  } catch (e) {
+    state.className = "state err"; state.textContent = e.message;
+    throw e;
+  }
+}
+
+async function decide(id, status, el) {
+  await patch(id, { status }, el);
+  toast(status === "approved" ? "Validée" : status === "rejected" ? "Rejetée" : "À relire");
+  render(true);
+  focusSel();
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("button");
+  if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; sel = 0; render(); return; }
+  const card = t.closest(".card");
+  if (!card) return;
+  const id = +card.dataset.id;
+  sel = +card.dataset.i; focusSel(false);
+  if (t.dataset.status) { await decide(id, t.dataset.status, t); return; }
+  if (t.dataset.kind) {
+    if (RULES.find((r) => r.id === id)?.origin !== "llm") return;
+    const kind = t.dataset.kind;
+    const cur = [...card.querySelectorAll(`.chip[data-kind="${kind}"]`)];
+    t.classList.toggle("on");
+    t.setAttribute("aria-pressed", t.classList.contains("on"));
+    const values = cur.filter((c) => c.classList.contains("on")).map((c) => c.dataset.v);
+    await patch(id, { [kind]: values }, t);
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  const f = e.target.dataset?.f;
+  if (!f) return;
+  const id = +e.target.closest(".card").dataset.id;
+  let v = e.target.value;
+  if (f === "ratio" || f === "confidence") v = parseFloat(v);
+  if (f === "max_share") v = v === "" ? 0 : parseFloat(v) / 100;
+  if ((f === "ratio" || f === "confidence") && !Number.isFinite(v)) return;
+  try {
+    const r = await patch(id, { [f]: v }, e.target);
+    if (f === "to_name") { render(true); focusSel(false); toast(`Remplacement : ${r.to_name}`); }
+  } catch (_) { /* message shown on the card */ }
+});
+
+document.addEventListener("keydown", async (e) => {
+  if (e.target.matches("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) {
+    if (e.key === "Escape") e.target.blur();
+    return;
+  }
+  const v = visible();
+  if (e.key === "j") { sel = Math.min(sel + 1, v.length - 1); focusSel(); }
+  else if (e.key === "k") { sel = Math.max(sel - 1, 0); focusSel(); }
+  else if ("aru".includes(e.key) && v[sel] && v[sel].origin === "llm") {
+    const el = document.querySelector(`.card[data-i="${sel}"] .actions`);
+    await decide(v[sel].id, { a: "approved", r: "rejected", u: "proposed" }[e.key], el);
+  }
+});
+
+$("#q").addEventListener("input", () => { sel = 0; render(); });
+$("#manual").addEventListener("change", () => { sel = 0; render(); });
+
+(async () => {
+  META = await api("/api/meta");
+  RULES = (await api("/api/rules")).rules;
+  if (!RULES.some((r) => r.status === "proposed" && r.origin === "llm")) tab = "all";
+  render();
+})().catch((e) => { $("#list").innerHTML = `<p class="empty err">${esc(e.message)}</p>`; });
+</script>
+</body>
+</html>

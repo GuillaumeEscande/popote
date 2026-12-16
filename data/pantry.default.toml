@@ -1,0 +1,15 @@
+# Placard de base par défaut (décision D4) : ingrédients supposés toujours
+# disponibles, ignorés lors du tirage.
+pantry = [
+  "sel",
+  "poivre",
+  "huile",
+  "huile d'olive",
+  "beurre",
+  "farine",
+  "sucre",
+  "lait",
+  "ail",
+  "oignon",
+  "eau",
+]
