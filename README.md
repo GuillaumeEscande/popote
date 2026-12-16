@@ -122,7 +122,7 @@ Popote/
 | HTTP client | `reqwest` + `tokio` | Standard. Limitation de débit avec `governor`. | — |
 | Extraction HTML | `scraper` + lecture du JSON-LD | La plupart des sites publient un bloc `schema.org/Recipe` en JSON-LD. | Analyse du HTML par LLM (lente, fragile) |
 | LLM local | **Ollama** (backend MLX sur Apple Silicon) ou **LM Studio**, via une API **compatible OpenAI** | Changer de moteur ou de modèle sans toucher au code. | Appeler llama.cpp en lib (couplage fort) |
-| Modèle LLM | **Qwen 3.6 35B-A3B** (MoE, rapide) par défaut ; **Qwen 3.6 27B** dense si la qualité l'exige | Meilleurs compromis qualité/vitesse sur 64 Go fin 2026, bonne maîtrise du français, sortie JSON fiable. À reconfirmer par un banc d'essai (phase 1). | Modèles 70B (≈ 6 tok/s, trop lents pour du volume) |
+| Modèle LLM | **Qwen 4 35B-A3B** (MoE, rapide) par défaut, voir l'[ADR 0002](docs/decisions/0002-traduction-et-modele.md) ; Qwen 3.6 35B-A3B auparavant | Meilleurs compromis qualité/vitesse sur 64 Go fin 2026, bonne maîtrise du français, sortie JSON fiable. À reconfirmer par un banc d'essai (phase 1). | Modèles 70B (≈ 6 tok/s, trop lents pour du volume) |
 | Sortie LLM | **JSON contraint par un schéma** (`schemars` → JSON Schema) | Le LLM ne produit jamais de syntaxe Cooklang : Rust la génère. Zéro erreur de syntaxe. | Demander directement du Cooklang au LLM |
 | Traduction | **LibreTranslate** (Argos Translate) en local, derrière un trait `Translator` | Hors ligne, gratuit, API HTTP simple. Interchangeable avec une traduction par le LLM. | DeepL / Google (payant, en ligne) |
 | API web | **axum** + `tower-http` | Écosystème tokio, ergonomique, performant. | actix-web |
@@ -261,7 +261,7 @@ catalog     = "data/popote.db"     # base publiée
 [llm]
 dialect     = "ollama"             # "ollama" (API native, mode réflexion désactivé) | "openai"
 base_url    = "http://localhost:11434"
-model       = "qwen3.6:35b-a3b"
+model       = "qwen4:35b-a3b"
 constrained = false                # sortie JSON contrainte (non supportée par les runners MLX d'Ollama)
 parallel    = 2
 structure_prompt = "v2"            # prompts/structure.v2.md ; l'empreinte du fichier entre dans la version d'étape
@@ -516,8 +516,7 @@ brew install sqlite
 # LLM local : Ollama (ou LM Studio, au choix)
 brew install ollama
 ollama serve &                       # API sur http://localhost:11434
-ollama pull qwen3.6:35b-a3b          # modèle par défaut (MoE, rapide)
-ollama pull qwen3.6:27b              # modèle dense, pour comparaison
+ollama pull qwen4:35b-a3b            # modèle par défaut (MoE, rapide)
 
 # Traduction locale : LibreTranslate (Python ≥ 3.10)
 pipx install libretranslate
@@ -532,7 +531,7 @@ libretranslate --load-only en,fr     # API sur http://localhost:5000
 ```bash
 # Le LLM répond-il en JSON contraint ?
 curl -s http://localhost:11434/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "qwen3.6:35b-a3b",
+  "model": "qwen4:35b-a3b",
   "messages": [{"role":"user","content":"Donne 2 ingrédients d une crêpe"}],
   "response_format": {"type":"json_schema","json_schema":{"name":"x","schema":{
     "type":"object","properties":{"ingredients":{"type":"array","items":{"type":"string"}}},
@@ -641,7 +640,7 @@ Proposer des remplacements quand il manque un ingrédient (glucose → sucre, fa
 |---|---|---|---|---|
 | D1 | Accès SQLite | `sqlx` / `rusqlite` | `rusqlite` pour la CLI et le mobile (synchrone, simple, compile partout) ; `sqlx` acceptable côté API | Phase 0 |
 | D2 | Traduction | Outil dédié puis LLM / LLM seul | ✅ **Décidé** : traduction fusionnée dans `structure` (un seul appel LLM), voir l'[ADR 0002](docs/decisions/0002-traduction-et-modele.md) | — |
-| D3 | Modèle LLM | Qwen 3.6 35B-A3B / 27B dense / autre | ✅ **Décidé** : 35B-A3B, `think: false`, sortie validée et relancée (pas de JSON contraint sur MLX) | — |
+| D3 | Modèle LLM | Qwen 4 35B-A3B / Qwen 3.6 35B-A3B / autre | ✅ **Décidé** : Qwen 4 35B-A3B (12/2026), `think: false`, sortie validée et relancée (pas de JSON contraint sur MLX) | — |
 | D4 | Placard par défaut | — | sel, poivre, huile, beurre, farine, sucre, lait, ail, oignon | Phase 3 |
 | D5 | Hébergement de l'API | VPS / PaaS / auto-hébergé | Le plus simple possible : la base est en lecture seule | Phase 5 |
 | D6 | Framework mobile | Flutter + flutter_rust_bridge / natif + UniFFI / React Native | Flutter | Phase 6 |

@@ -15,6 +15,7 @@ pub mod allergens;
 pub mod classify;
 pub mod propose;
 mod discover;
+mod retract;
 mod runner;
 pub mod select;
 pub mod stages;
@@ -31,6 +32,7 @@ use popote_sources::{HttpCtx, ItemRef, Source};
 use popote_store::{ItemRow, PipelineStore};
 
 pub use discover::{DiscoverReport, discover};
+pub use retract::retract_rejected;
 pub use runner::{RunOptions, RunReport, run_pipeline, run_stage};
 pub use select::{SelectReport, run_select};
 

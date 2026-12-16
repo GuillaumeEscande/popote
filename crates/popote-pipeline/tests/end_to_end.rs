@@ -130,8 +130,11 @@ impl LlmClient for FakeLlm {
         } else {
             ("œufs", "oeuf")
         };
+        // Prompt of the last scenario: rejects item "a", not its duplicate "b".
+        let accepted = !(messages[0].content.contains("sans pincée")
+            && messages[1].content.contains("pincée"));
         let value = json!({
-            "est_une_recette": true,
+            "est_une_recette": accepted,
             "titre": title,
             "portions": 2,
             "difficulte": "facile",
@@ -273,6 +276,32 @@ async fn pipeline_selects_replaces_and_is_idempotent() {
     run_pipeline(ctx.clone(), &opts).await.unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 6);
     assert_eq!(ctx.catalog.stats().unwrap().recipes, 2);
+
+    // A prompt that now rejects the published "a": its recipe leaves the
+    // catalog and its duplicate "b" takes over.
+    let key = |id: &str| ctx.catalog.recipe(&format!("memory:{id}")).unwrap();
+    assert!(key("a").is_some() && key("b").is_none());
+    let ctx = context(&dir, calls.clone(), "prompt sans pincée", 2);
+    let version = ctx.stage("structure").unwrap().version();
+    ctx.store
+        .requeue_outdated("structure", Some("translate"), &version, &[], None)
+        .unwrap();
+    run_pipeline(ctx.clone(), &opts).await.unwrap();
+    let key = |id: &str| ctx.catalog.recipe(&format!("memory:{id}")).unwrap();
+    assert!(key("a").is_none(), "rejected recipe withdrawn");
+    assert!(key("b").is_some(), "former duplicate published");
+    assert_eq!(ctx.catalog.stats().unwrap().recipes, 2);
+
+    // Re-queuing any later stage must not resurrect "a" from its old output.
+    let a = ctx.store.find_item("memory", "a").unwrap().unwrap();
+    for stage in ["annotate", "resolve", "publish"] {
+        ctx.store.enqueue_forced(stage, &[a.id]).unwrap();
+        run_pipeline(ctx.clone(), &opts).await.unwrap();
+        assert!(
+            ctx.catalog.recipe("memory:a").unwrap().is_none(),
+            "resurrected by `{stage}`"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(dir);
 }

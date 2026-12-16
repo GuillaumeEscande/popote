@@ -1,6 +1,6 @@
-# ADR 0002 — Traduction fusionnée dans la structuration, modèle `qwen3.6:35b-a3b`
+# ADR 0002 — Traduction fusionnée dans la structuration, modèle local 35B-A3B
 
-- **Statut** : accepté (30/11/2026)
+- **Statut** : accepté (30/11/2026), D3 révisée en décembre 2026 (`qwen4:35b-a3b`, voir la fin)
 - **Décisions** : D2 (stratégie de traduction) et D3 (modèle par défaut) du README.
 
 ## Contexte
@@ -32,3 +32,19 @@ LibreTranslate n'est pas installé sur la machine, et il traduirait mot à mot s
 - ✅ La provenance garde `original_lang`, et la licence et l'attribution d'origine sont affichées avec la recette traduite.
 - ⚠️ Pas encore de banc d'essai qualitatif sur 50 recettes de référence (Phase 1). Les contrôles ont été faits à la main sur un échantillon par langue. Défauts observés : impératif au lieu de l'infinitif sur les longues étapes d'un seul bloc, et coquilles rares.
 - ⚠️ Si Ollama ajoute la sortie contrainte aux runners MLX, il faudra passer `llm.constrained = true` et mesurer.
+
+## Révision de D3 — `qwen4:35b-a3b` (décembre 2026)
+
+Tout le catalogue a été refait avec `qwen4:35b-a3b`, avec les mêmes prompts et les mêmes réglages (`think: false`, `constrained = false`).
+
+| Mesure (`structure` v3) | qwen3.6 | qwen4 |
+|---|---|---|
+| Durée moyenne d'un appel, sur les 1 099 recettes communes | 29,1 s | 38,3 s |
+| Échecs définitifs | 0 | 0 |
+| Rejets « pas une recette » | 25 sur 1 099 | 46 sur 1 493 |
+
+Les durées sont indicatives : les appels se partagent le serveur Ollama et les deux passes n'ont pas tourné dans les mêmes conditions.
+
+- ✅ Les rejets relus sont justifiés : modèles de page vides, recettes de savon, pages qui compilent plusieurs variantes.
+- ⚠️ Des noms canoniques restent dans la langue d'origine (`garbanzo`, `bacalhau`, `funcho`, `cayenne`…), malgré la consigne du prompt. Le passage a créé 557 ingrédients, dont une soixantaine fusionnés à la main. À traiter dans un prompt `structure` v4.
+- ⚠️ Après un changement de modèle, il faut relancer `popote ingredients classify` puis `popote ingredients allergens` : un ingrédient non vérifié n'a que les allergènes déduits de son nom, et peut donc passer à tort un filtre `--diet`.

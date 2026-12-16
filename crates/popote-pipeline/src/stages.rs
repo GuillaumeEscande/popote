@@ -681,7 +681,7 @@ impl Stage for Publish {
     }
     async fn run(&self, ctx: &Context, item: &ItemRow, input: &[u8]) -> Result<Outcome> {
         let r: ResolvedRecipe = read(input, "ResolvedRecipe")?;
-        let item_key = format!("{}:{}", item.source_name, item.external_id);
+        let item_key = crate::retract::item_key(item);
         let q = quality(&r);
         if q < ctx.settings.min_quality {
             return Ok(Outcome::Reject(format!("qualité insuffisante ({q:.2})")));
@@ -695,7 +695,7 @@ impl Stage for Publish {
             .catalog
             .find_duplicate(&item_key, &r.recipe.titre, &ids)?
         {
-            return Ok(Outcome::Reject(format!("doublon de `{dup}`")));
+            return Ok(Outcome::Reject(crate::retract::duplicate_of(&dup)));
         }
         let by_local: std::collections::HashMap<&str, &popote_core::StructuredIngredient> = r
             .recipe

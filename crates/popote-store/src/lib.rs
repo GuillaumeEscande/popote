@@ -147,6 +147,8 @@ pub trait PipelineStore: Send + Sync {
     fn history(&self, item_id: i64) -> Result<Vec<ArtifactRow>>;
     /// Latest artifact of `stage` for every item of a source (any status).
     fn latest_for_source(&self, source_id: i64, stage: &str) -> Result<Vec<(i64, ArtifactRow)>>;
+    /// Items whose latest artifact of `stage` is a rejection, with the reason.
+    fn rejected(&self, stage: &str) -> Result<Vec<(i64, String)>>;
 
     // queue
     fn enqueue(&self, stage: &str, item_ids: &[i64]) -> Result<usize>;

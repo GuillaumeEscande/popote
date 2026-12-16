@@ -353,19 +353,7 @@ impl Catalog {
     pub fn publish(&self, r: &PublishInput) -> Result<(String, i64)> {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
-        let version: i64 = tx
-            .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
-                r.get::<_, String>(0)
-            })
-            .optional()?
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
-            + 1;
-        tx.execute(
-            "INSERT INTO meta (key, value) VALUES ('version', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [version.to_string()],
-        )?;
+        let version = bump_version(&tx)?;
 
         let existing: Option<String> = tx
             .query_row(
@@ -495,6 +483,35 @@ impl Catalog {
         Ok((id, version))
     }
 
+    /// Withdraw the recipe published for `item_key`, if any. The row stays as
+    /// a tombstone (`deleted = 1`, new version) so that deltas can announce
+    /// the removal and the id is found again if the item is republished.
+    /// Returns the recipe id when something was actually withdrawn.
+    pub fn unpublish(&self, item_key: &str) -> Result<Option<String>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let id: Option<String> = tx
+            .query_row(
+                "SELECT id FROM recipes WHERE item_key = ?1 AND deleted = 0",
+                [item_key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let version = bump_version(&tx)?;
+        tx.execute(
+            "UPDATE recipes SET deleted = 1, version = ?2 WHERE id = ?1",
+            params![id, version],
+        )?;
+        for table in ["recipe_ingredients", "recipe_tags", "recipes_fts"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE recipe_id = ?1"), [&id])?;
+        }
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
     pub fn stats(&self) -> Result<CatalogStats> {
         let conn = self.conn();
         let count = |sql: &str| -> Result<u64> {
@@ -529,7 +546,7 @@ impl Catalog {
             .query_row(
                 "SELECT id, title, cook, source, source_url, license, quality, item_key, course,
                         techniques FROM recipes
-                 WHERE id = ?1 OR item_key = ?1",
+                 WHERE (id = ?1 OR item_key = ?1) AND deleted = 0",
                 [id],
                 |r| {
                     Ok(RecipeFull {
@@ -896,6 +913,24 @@ impl Catalog {
     }
 }
 
+/// Next catalog version, inside the caller's transaction.
+fn bump_version(tx: &rusqlite::Transaction<'_>) -> Result<i64> {
+    let version: i64 = tx
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+        + 1;
+    tx.execute(
+        "INSERT INTO meta (key, value) VALUES ('version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [version.to_string()],
+    )?;
+    Ok(version)
+}
+
 fn summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RecipeSummary> {
     Ok(RecipeSummary {
         id: r.get(0)?,
@@ -1116,6 +1151,16 @@ mod tests {
         c.export(&snap).unwrap();
         let s = Catalog::open(&snap).unwrap();
         assert_eq!(s.rules(&Default::default()).unwrap().len(), 1);
+
+        // Withdrawn: invisible everywhere, then back under the same id.
+        assert_eq!(c.unpublish("t:1").unwrap().as_deref(), Some("omelette"));
+        assert_eq!(c.unpublish("t:1").unwrap(), None, "already withdrawn");
+        assert!(c.recipe("omelette").unwrap().is_none());
+        assert!(c.search("omelet", 5).unwrap().is_empty());
+        assert!(c.candidates(&["oeuf".to_string()].into()).unwrap().is_empty());
+        assert_eq!(c.stats().unwrap().recipes, 0);
+        assert_eq!(c.publish(&input).unwrap().0, "omelette");
+        assert_eq!(c.stats().unwrap().recipes, 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

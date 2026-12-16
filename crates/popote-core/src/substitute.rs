@@ -234,7 +234,24 @@ impl Diet {
 }
 
 const ANIMAL_FLESH: &[&str] = &["viande", "volaille", "poisson", "fruit_de_mer"];
-const ANIMAL_PRODUCTS: &[&str] = &["miel", "gelatine", "saindoux", "graisse-de-canard", "lard"];
+/// Not flesh by category, but made from a slaughtered animal: not vegetarian.
+/// Their descendants (`bouillon-de-volaille` → `bouillon-de-viande`) follow.
+const SLAUGHTER_PRODUCTS: &[&str] = &[
+    "gelatine",
+    "saindoux",
+    "lard",
+    "suif",
+    "graisse-animale",
+    "graisse-de-canard",
+    "graisse-d-oie",
+    "bouillon-de-viande",
+    "bouillon-de-boeuf",
+    "fond-de-veau",
+    "fond-de-viande",
+    "extrait-de-viande",
+];
+/// From a living animal: vegetarian, not vegan (eggs and milk are allergens).
+const ANIMAL_PRODUCTS: &[&str] = &["miel"];
 
 // ---------------------------------------------------------------- knowledge
 
@@ -372,7 +389,7 @@ impl Knowledge {
             Diet::SansArachide => allergens.contains(&Allergen::Arachide),
             Diet::Vegetarien => {
                 flesh
-                    || lineage.iter().any(|i| ["gelatine", "saindoux", "lard", "graisse-de-canard"].contains(&i.as_str()))
+                    || lineage.iter().any(|i| SLAUGHTER_PRODUCTS.contains(&i.as_str()))
                     || allergens.contains(&Allergen::Poisson)
                     || allergens.contains(&Allergen::Crustaces)
                     || allergens.contains(&Allergen::Mollusques)
@@ -844,6 +861,12 @@ mod tests {
             ("poudre-d-amande", info("poudre d'amande", "fruit_sec_graine", None)),
             ("lardon", info("lardon", "viande", None)),
             ("tofu-fume", info("tofu fumé", "legumineuse", None)),
+            ("miel", info("miel", "autre", None)),
+            ("bouillon-de-viande", info("bouillon de viande", "autre", None)),
+            (
+                "bouillon-de-volaille",
+                info("bouillon de volaille", "condiment_sauce", Some("bouillon-de-viande")),
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -994,6 +1017,15 @@ mod tests {
         };
         let alts = alternatives(&k, &need("lardon", None, None, Some(Role::Garniture)), &RecipeContext::default(), &q);
         assert_eq!(alts[0].to_id, "tofu-fume");
+    }
+
+    #[test]
+    fn meat_broths_are_not_vegetarian() {
+        let k = knowledge();
+        assert!(k.violates("bouillon-de-viande", Diet::Vegetarien));
+        assert!(k.violates("bouillon-de-volaille", Diet::Vegetarien), "inherited");
+        assert!(!k.violates("miel", Diet::Vegetarien));
+        assert!(k.violates("miel", Diet::Vegan));
     }
 
     #[test]

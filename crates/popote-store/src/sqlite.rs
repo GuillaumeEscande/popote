@@ -377,6 +377,19 @@ impl PipelineStore for SqliteStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    fn rejected(&self, stage: &str) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT item_id, COALESCE(error, '') FROM (
+               SELECT item_id, status, error,
+                      ROW_NUMBER() OVER (PARTITION BY item_id ORDER BY created_at DESC) AS rn
+               FROM artifacts WHERE stage = ?1)
+             WHERE rn = 1 AND status = 'rejected' ORDER BY item_id",
+        )?;
+        let rows = stmt.query_map([stage], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn enqueue(&self, stage: &str, item_ids: &[i64]) -> Result<usize> {
         self.enqueue_with(stage, item_ids, false)
     }

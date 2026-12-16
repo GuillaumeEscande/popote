@@ -12,7 +12,7 @@ prompts     = "prompts"
 # (tout serveur compatible : LM Studio, vLLM, llama.cpp…).
 dialect     = "ollama"
 base_url    = "http://localhost:11434"
-model       = "qwen3.6:35b-a3b"
+model       = "qwen4:35b-a3b"
 temperature = 0.2
 # Décodage contraint par le schéma JSON. Les runners MLX d'Ollama ne le
 # supportent pas : on valide alors la sortie et on relance avec les erreurs.

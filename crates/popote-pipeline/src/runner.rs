@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use futures::StreamExt;
-use popote_store::{ArtifactRecord, Job, Status};
+use popote_store::{ArtifactRecord, ArtifactRow, Job, Status};
 
-use crate::{Context, Outcome, Stage, downstream_of, upstream_of};
+use crate::{Context, Outcome, STAGES, Stage, downstream_of, upstream_of};
 
 /// Lease on a claimed job; an interrupted run gives it back after this delay.
 const LEASE_SECS: i64 = 900;
@@ -106,6 +106,7 @@ pub async fn run_pipeline(ctx: Arc<Context>, opts: &RunOptions) -> Result<RunRep
         .unwrap_or(stages.len());
     let (head, tail) = stages.split_at(split);
     let mut report = RunReport::new();
+    crate::retract::retract_rejected(&ctx)?;
 
     assembly_line(&ctx, head, opts, &mut report).await?;
     for _round in 0..20 {
@@ -224,6 +225,17 @@ async fn worker(
     Ok(report)
 }
 
+/// Is the latest artifact of a stage before `stage` a rejection?
+/// `history` is in chronological order.
+fn rejected_upstream(history: &[ArtifactRow], stage: &str) -> bool {
+    STAGES.iter().take_while(|s| **s != stage).any(|up| {
+        history
+            .iter()
+            .rfind(|a| a.stage == *up)
+            .is_some_and(|a| a.status == "rejected")
+    })
+}
+
 async fn process(
     ctx: &Context,
     stage: &dyn Stage,
@@ -233,6 +245,13 @@ async fn process(
 ) -> Result<()> {
     let name = stage.name();
     let item = ctx.store.item(job.item_id)?;
+
+    // Older ok outputs must not resurrect an item that any earlier stage has
+    // since rejected (new prompt, new model).
+    if rejected_upstream(&ctx.store.history(item.id)?, name) {
+        ctx.store.complete(name, item.id)?;
+        return Ok(());
+    }
 
     // Input = latest ok output of the upstream stage.
     let (input_hash, input) = match upstream_of(name) {
@@ -302,6 +321,7 @@ async fn process(
             record.status = Status::Rejected;
             record.error = Some(reason.clone());
             ctx.store.record(&record)?;
+            crate::retract::retract(ctx, &item)?;
             ctx.store.complete(name, item.id)?;
             counters.rejected.fetch_add(1, Ordering::Relaxed);
             tracing::debug!(stage = name, item = item.id, %reason, "rejected");
