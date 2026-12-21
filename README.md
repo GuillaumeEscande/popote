@@ -357,6 +357,8 @@ Chaque option de la ligne de commande existe en variable d'environnement (`popot
 | `POPOTE_RATE_BURST` | 120 | Jetons disponibles d'un coup |
 | `POPOTE_TRUSTED_PROXIES` | réseaux privés | Proxys dont l'en-tête `X-Forwarded-For` est cru |
 
+Déploiement sur un NAS avec Docker : [docs/deploiement-nas.md](docs/deploiement-nas.md). Image : `ghcr.io/guillaumeescande/popote-api`.
+
 Prévu avec l'application mobile : les routes de synchronisation (`/v1/sync/manifest`, `/snapshot`, `/delta`).
 
 ---

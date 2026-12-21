@@ -103,11 +103,13 @@ Reste à mesurer sur le NAS, surtout base froide (étape 4). À un million de re
 
 ## Étape 2 — Docker et NAS
 
-- [ ] `Dockerfile` en plusieurs étapes : compilation, puis image finale minimale (binaire statique, utilisateur non root).
-- [ ] `compose.yaml` : volume `/data` en lecture seule, port, limite de mémoire, redémarrage automatique, contrôle de santé.
-- [ ] Monter le **dossier** et non le fichier, sinon Docker garde l'ancienne base après un remplacement.
-- [ ] Image `amd64`, construite et publiée par GitHub Actions, avec les tests à chaque PR.
-- [ ] `docs/deploiement-nas.md` :
+Image `scratch` de 4,5 Mo ([Dockerfile](Dockerfile)), [deploy/compose.yaml](deploy/compose.yaml), [CI](.github/workflows/ci.yml), [guide](docs/deploiement-nas.md). Essayée sur le Mac en `amd64` émulé, volume en lecture seule : 13 Mo de RAM, dé en 15 ms, base chargée à chaud 10 s après sa copie.
+
+- [x] `Dockerfile` en plusieurs étapes : compilation, puis image finale minimale (binaire statique, utilisateur non root).
+- [x] `compose.yaml` : volume `/data` en lecture seule, port, limite de mémoire, redémarrage automatique, contrôle de santé.
+- [x] Monter le **dossier** et non le fichier, sinon Docker garde l'ancienne base après un remplacement.
+- [x] Image `amd64`, construite et publiée par GitHub Actions, avec les tests à chaque PR.
+- [x] `docs/deploiement-nas.md` :
   - créer la base à copier avec `popote export --out popote.db` ;
   - la copier sous un nom temporaire, puis la renommer (ne jamais écraser la base en service) ;
   - régler le reverse proxy du NAS pour qu'il transmette l'adresse du visiteur, sinon tous partagent la même limite ;

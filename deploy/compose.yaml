@@ -1,0 +1,29 @@
+# Popote sur le NAS. Placer ce fichier dans un dossier, avec un sous-dossier
+# `data/` qui contient `popote.db` (voir docs/deploiement-nas.md), puis :
+#   docker compose up -d
+services:
+  popote:
+    image: ghcr.io/guillaumeescande/popote-api:latest
+    container_name: popote
+    restart: unless-stopped
+    # Seul le reverse proxy du NAS y accède : il gère le HTTPS.
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Le dossier, pas le fichier : sinon le remplacement de la base
+      # n'est pas vu par le conteneur.
+      - ./data:/data:ro
+    environment:
+      POPOTE_WORKERS: "4"
+      POPOTE_RATE_PER_MINUTE: "240"
+      POPOTE_RATE_BURST: "120"
+      # Adresses dont l'en-tête X-Forwarded-For est cru : le reverse proxy.
+      # POPOTE_TRUSTED_PROXIES: "172.16.0.0/12"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

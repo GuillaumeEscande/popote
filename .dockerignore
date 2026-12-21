@@ -1,0 +1,7 @@
+target
+data
+demo/out
+popote.toml
+.git
+.github
+**/.DS_Store

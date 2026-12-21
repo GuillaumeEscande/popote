@@ -54,6 +54,8 @@ fn main() -> Result<()> {
         return healthcheck(args.listen.port());
     }
     tracing_subscriber::fmt()
+        // No colour codes in `docker logs`.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
