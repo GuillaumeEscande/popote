@@ -101,6 +101,8 @@ pub fn rank(candidates: &[Candidate], req: &RollRequest) -> Vec<Scored> {
         b.groups_used
             .cmp(&a.groups_used)
             .then(b.score.total_cmp(&a.score))
+            // Same seed, same recipe: ties must not depend on the input order.
+            .then(a.recipe_id.cmp(&b.recipe_id))
     });
     out
 }
@@ -261,25 +263,29 @@ pub fn faces(ranked: &[Scored], pool: usize) -> &[Scored] {
 /// Roll the dice: weighted draw among the `pool` best candidates.
 pub fn roll(candidates: &[Candidate], req: &RollRequest) -> Option<Scored> {
     let ranked = rank(candidates, req);
-    let pool = faces(&ranked, req.pool);
+    draw(faces(&ranked, req.pool), req.seed).map(|i| ranked[i].clone())
+}
+
+/// Weighted draw among the faces of the dice: index of the winner.
+pub fn draw(pool: &[Scored], seed: Option<u64>) -> Option<usize> {
     if pool.is_empty() {
         return None;
     }
     // Sharp preference for the best candidates, with a share of chance.
     let weights: Vec<f64> = pool.iter().map(|s| (s.score * 10.0).exp()).collect();
     let total: f64 = weights.iter().sum();
-    let mut rng = match req.seed {
+    let mut rng = match seed {
         Some(seed) => StdRng::seed_from_u64(seed),
         None => StdRng::from_rng(&mut rand::rng()),
     };
     let mut pick = rng.random::<f64>() * total;
-    for (s, w) in pool.iter().zip(&weights) {
+    for (i, w) in weights.iter().enumerate() {
         if pick < *w {
-            return Some(s.clone());
+            return Some(i);
         }
         pick -= w;
     }
-    pool.last().cloned()
+    Some(pool.len() - 1)
 }
 
 #[cfg(test)]

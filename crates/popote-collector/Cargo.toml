@@ -13,6 +13,7 @@ popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
 popote-core = { version = "0.1.0", path = "../popote-core" }
 popote-llm = { version = "0.1.0", path = "../popote-llm" }
 popote-pipeline = { version = "0.1.0", path = "../popote-pipeline" }
+popote-query = { version = "0.1.0", path = "../popote-query" }
 popote-sources = { version = "0.1.0", path = "../popote-sources" }
 popote-store = { version = "0.1.0", path = "../popote-store" }
 serde = { version = "1.0.229", features = ["derive"] }
