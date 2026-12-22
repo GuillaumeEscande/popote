@@ -355,7 +355,20 @@ Chaque option de la ligne de commande existe en variable d'environnement (`popot
 | `POPOTE_CACHE_KIB` | 8192 | Cache SQLite de chaque connexion |
 | `POPOTE_RATE_PER_MINUTE` | 240 | Jetons rendus par minute à chaque adresse IP (0 : pas de limite). Une liste en coûte 2, un dé 5, le reste 1 |
 | `POPOTE_RATE_BURST` | 120 | Jetons disponibles d'un coup |
+| `POPOTE_WEB` | aucun (`/web` dans l'image) | Application web compilée, servie à la racine |
 | `POPOTE_TRUSTED_PROXIES` | réseaux privés | Proxys dont l'en-tête `X-Forwarded-For` est cru |
+
+### Application web
+
+Le dé, la recherche, la recette (portions, minuteurs, remplacement d'un ingrédient) et le placard, dans le navigateur, sans compte : les réglages restent dans le navigateur. Vue 3 + Vite + TypeScript, dans [`web/`](web/). L'API la sert à la racine avec `--web web/dist` (déjà fait dans l'image Docker).
+
+```bash
+cd web && npm ci
+npm run dev                 # http://localhost:5173, relaie l'API lancée sur le port 8080
+npm run build               # web/dist
+npm run test:e2e            # compile, puis teste avec Playwright contre la vraie API et une base de test
+npm run api:types           # régénère src/schema.d.ts depuis /openapi.json (API lancée)
+```
 
 Déploiement sur un NAS avec Docker : [docs/deploiement-nas.md](docs/deploiement-nas.md). Image : `ghcr.io/guillaumeescande/popote-api`.
 

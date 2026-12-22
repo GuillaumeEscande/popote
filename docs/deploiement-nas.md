@@ -38,6 +38,8 @@ docker compose up -d
 curl http://127.0.0.1:8080/v1/stats
 ```
 
+L'application web est servie à la racine : `http://127.0.0.1:8080/` sur le NAS, puis `https://popote.ton-domaine.fr/` une fois le proxy en place.
+
 Le conteneur monte le **dossier** `data`, pas le fichier. C'est ce qui permet de remplacer la base sans redémarrer.
 
 Si l'image est privée sur GitHub, rends-la publique une fois (GitHub → ton profil → Packages → `popote-api` → Package settings → Change visibility), ou connecte le NAS avec `docker login ghcr.io`.

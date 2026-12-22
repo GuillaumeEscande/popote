@@ -43,6 +43,9 @@ struct Args {
         default_value = "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7"
     )]
     trusted_proxies: Vec<Network>,
+    /// Application web compilée (`web/dist`), servie à la racine
+    #[arg(long, env = "POPOTE_WEB")]
+    web: Option<PathBuf>,
     /// Interroge une API déjà lancée et sort en erreur si elle ne répond pas
     #[arg(long)]
     healthcheck: bool,
@@ -70,6 +73,13 @@ fn main() -> Result<()> {
 }
 
 async fn serve(args: Args) -> Result<()> {
+    let web = args.web.filter(|d| {
+        let ok = d.join("index.html").is_file();
+        if !ok {
+            tracing::warn!("pas d'application web dans {}", d.display());
+        }
+        ok
+    });
     let store = Arc::new(Store::open(args.db, args.cache_kib));
     tokio::spawn(store.clone().watch(Duration::from_secs(5)));
     let app = Arc::new(App {
@@ -79,6 +89,7 @@ async fn serve(args: Args) -> Result<()> {
         gate: Arc::new(Semaphore::new(args.workers)),
         max_wait: Duration::from_secs(3),
         max_work: Duration::from_secs(3),
+        web,
     });
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await

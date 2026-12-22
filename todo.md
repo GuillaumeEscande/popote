@@ -120,16 +120,18 @@ Image `scratch` de 4,5 Mo ([Dockerfile](Dockerfile)), [deploy/compose.yaml](depl
 
 ## Étape 3 — Application web (`web/`)
 
-Une application de trois écrans, compilée en fichiers statiques intégrés au binaire de l'API.
+Une application de trois écrans (plus le placard), compilée en fichiers statiques que l'API sert à la racine (`POPOTE_WEB`, `/web` dans l'image). 47 Ko compressés. Code dans [web/](web/), 7 tests Playwright sur une petite base de test, lancés aussi par la CI.
 
-- [ ] **Le dé** (accueil) : saisie des ingrédients avec autocomplétion, régimes, animation, relance. Affiche ce que tu as, ce qui est remplacé et ce qu'il faut acheter.
-- [ ] **Parcourir** : recherche instantanée, filtres par type de plat, temps, difficulté, régime et tag, défilement continu.
-- [ ] **La recette** : ingrédients, étapes, minuteurs, ajustement des portions, remplacement d'un ingrédient manquant, source et licence.
-- [ ] Mon placard, mes ingrédients et mes favoris enregistrés dans le navigateur, sans compte.
-- [ ] Adresse partageable pour chaque recherche, recette et lancer de dé.
-- [ ] Utilisable au téléphone dans la cuisine : gros boutons, thème sombre, écran qui reste allumé.
-- [ ] Avertissement près des filtres de régime : les allergènes sont estimés automatiquement, à vérifier en cas d'allergie.
-- [ ] Un test de bout en bout par écran.
+- [x] **Le dé** (accueil) : saisie des ingrédients avec autocomplétion, régimes, animation, relance. Affiche ce que tu as, ce qui est remplacé et ce qu'il faut acheter.
+- [x] **Parcourir** : recherche instantanée, filtres par type de plat, temps, difficulté, régime et tag, défilement continu.
+- [x] **La recette** : ingrédients, étapes, minuteurs, ajustement des portions, remplacement d'un ingrédient manquant, source et licence.
+- [x] Mon placard, mes ingrédients et mes favoris enregistrés dans le navigateur, sans compte.
+- [x] Adresse partageable pour chaque recherche, recette et lancer de dé.
+- [x] Utilisable au téléphone dans la cuisine : gros boutons, thème sombre, écran qui reste allumé.
+- [x] Avertissement près des filtres de régime : les allergènes sont estimés automatiquement, à vérifier en cas d'allergie.
+- [x] Un test de bout en bout par écran.
+
+**Reste** : l'essai réel au téléphone, une fois l'image sur le NAS.
 
 **Terminé quand** : tu peux choisir et cuisiner une recette depuis ton téléphone, sans la ligne de commande.
 

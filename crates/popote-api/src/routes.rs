@@ -16,8 +16,10 @@ use popote_core::substitute::Diet;
 use popote_core::text::{normalize, singularize_fr};
 use popote_query::{AdaptRequest, DiceRequest, Selection, adapt_recipe, parse_diets, roll_dice};
 use tokio::sync::Semaphore;
+use tower::ServiceExt;
 use tower_http::CompressionLevel;
 use tower_http::compression::CompressionLayer;
+use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa::OpenApi;
 
@@ -45,6 +47,8 @@ pub struct App {
     pub max_wait: Duration,
     /// Longest work on a request.
     pub max_work: Duration,
+    /// Built web application (`web/dist`), served at the root.
+    pub web: Option<std::path::PathBuf>,
 }
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -82,7 +86,7 @@ impl App {
 pub fn router(app: Arc<App>) -> Router {
     let header =
         |name, value| SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value));
-    Router::new()
+    let api = Router::new()
         .route("/v1/recipes", get(recipes))
         .route("/v1/recipes/{id}", get(recipe))
         .route("/v1/roll", post(roll))
@@ -92,10 +96,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/stats", get(stats))
         .route("/openapi.json", get(openapi))
         .layer(from_fn_with_state(app.clone(), cache))
-        .layer(from_fn_with_state(app.clone(), throttle))
+        .layer(from_fn_with_state(app.clone(), throttle));
+    Router::new()
+        .merge(api)
         // Outside the limit: polled by Docker.
         .route("/healthz", get(healthz))
-        .fallback(async || ApiError::NotFound("Adresse inconnue.".into()))
+        .fallback(web)
         .method_not_allowed_fallback(async || {
             (
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -114,6 +120,33 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 // ---------------------------------------------------------------- middleware
+
+/// The web application, or a JSON 404 for an unknown API address. Any
+/// other path gets `index.html`: the application routes it.
+async fn web(State(app): State<Arc<App>>, request: Request) -> Response {
+    let path = request.uri().path();
+    let Some(dir) = app.web.clone().filter(|_| !path.starts_with("/v1/")) else {
+        return ApiError::NotFound("Adresse inconnue.".into()).into_response();
+    };
+    // Vite puts a content hash in these names.
+    let versioned = path.starts_with("/assets/");
+    let index = ServeFile::new(dir.join("index.html"));
+    let Ok(mut r) = ServeDir::new(&dir).fallback(index).oneshot(request).await;
+    let h = r.headers_mut();
+    let cache = match versioned {
+        true => "public, max-age=31536000, immutable",
+        false => "no-cache",
+    };
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; \
+             frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        ),
+    );
+    r.map(axum::body::Body::new)
+}
 
 /// Tokens taken by a request: a roll works more than a lookup.
 fn cost(path: &str) -> f64 {
