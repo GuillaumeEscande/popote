@@ -22,8 +22,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    # Pas de limite de processeur (`cpus`) : beaucoup de NAS la refusent
+    # (« NanoCPUs can not be set »). POPOTE_WORKERS plafonne déjà le travail.
     mem_limit: 256m
-    cpus: 1.5
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }

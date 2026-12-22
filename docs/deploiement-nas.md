@@ -85,6 +85,8 @@ Toutes les options sont des variables d'environnement, dans `compose.yaml` (voir
 
 | Symptôme | Cause probable |
 |---|---|
+| « NanoCPUs can not be set » au démarrage | Le Docker du NAS ne gère pas la limite de processeur : retirer `cpus` de `compose.yaml` |
+| « Your kernel does not support memory limit » | Même chose pour la mémoire : retirer `mem_limit` |
 | `/healthz` renvoie 503, conteneur `unhealthy` | Pas de `data/popote.db`, ou fichier refusé : lire `docker logs popote` |
 | « base de travail, pas un export » dans les journaux | Tu as copié `data/popote.db` du Mac au lieu d'un `popote export` |
 | « unable to open database » | Fichier non lisible : `chmod 644 data/popote.db` |
