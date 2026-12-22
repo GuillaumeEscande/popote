@@ -1,0 +1,933 @@
+# Règles de remplacement d'ingrédients rédigées et relues à la main (Phase 8.2).
+# Chargées par `popote substitutes load` ; elles priment sur le catalogue.
+#
+# Clés : de, vers (id ou nom d'ingrédient), ratio (quantité de `vers` pour 1 de
+# `de`), unite_de / unite_vers (si le ratio change d'unité), part_max (part
+# remplaçable, ex. 0.5), roles, plats, techniques_exclues, confiance (0..1),
+# consequence (affichée), ajustements. Sans roles/plats/techniques : niveau 1.
+#
+# Rôles : principal garniture structure liant levant epaississant sucrant
+#   anti_cristallisant matiere_grasse liquide acidite arome assaisonnement
+#   decoration cuisson
+# Plats : entree plat accompagnement dessert gouter boisson sauce autre
+# Techniques : patisserie pate_brisee_sablee pate_feuilletee pate_levee caramel
+#   confiserie glace_sorbet montee_en_neige emulsion friture sans_cuisson
+#   conserve cuisson_longue sauce_chaude
+#
+# Conventions : la confiance reflète le résultat (0.9 quasi identique, 0.7 bon
+# mais différent, 0.55 dépannage). En dessous de 0.6, la règle n'est pas
+# utilisée par le dé ; elle reste proposée par `popote show --without`.
+
+# ─────────────────────────────────────────────── sucres
+
+[[regle]]
+de = "glucose"
+vers = "sucre"
+roles = ["sucrant"]
+techniques_exclues = ["caramel", "confiserie", "glace_sorbet"]
+confiance = 0.85
+consequence = "Un peu moins moelleux et un peu plus sucré."
+
+[[regle]]
+de = "glucose"
+vers = "miel"
+roles = ["sucrant", "anti_cristallisant"]
+confiance = 0.7
+consequence = "Goût de miel ; limite aussi la cristallisation."
+
+[[regle]]
+de = "sucre-glace"
+vers = "sucre"
+roles = ["sucrant", "structure"]
+techniques_exclues = ["sans_cuisson"]
+confiance = 0.75
+consequence = "Texture un peu moins fine."
+ajustements = "Mixer le sucre très finement avant de l'utiliser."
+
+[[regle]]
+de = "sucre"
+vers = "cassonade"
+roles = ["sucrant"]
+confiance = 0.85
+consequence = "Goût plus caramélisé, couleur plus foncée."
+
+[[regle]]
+de = "cassonade"
+vers = "sucre"
+confiance = 0.85
+consequence = "Moins de goût caramélisé."
+
+[[regle]]
+de = "sucre-roux"
+vers = "sucre"
+confiance = 0.85
+consequence = "Moins de goût caramélisé."
+
+[[regle]]
+de = "sucre-de-palme"
+vers = "cassonade"
+confiance = 0.8
+consequence = "Goût moins rond, légèrement moins caramélisé."
+
+[[regle]]
+de = "miel"
+vers = "sucre"
+ratio = 0.8
+roles = ["sucrant"]
+confiance = 0.75
+consequence = "Perd le goût de miel."
+ajustements = "Ajouter un peu de liquide : 20 g d'eau pour 100 g de miel remplacé."
+
+[[regle]]
+de = "sucre"
+vers = "miel"
+ratio = 0.75
+roles = ["sucrant"]
+techniques_exclues = ["caramel", "confiserie", "montee_en_neige"]
+confiance = 0.7
+consequence = "Plus moelleux, dore plus vite, goût de miel."
+ajustements = "Réduire les liquides de 20 % et baisser le four de 15 °C."
+
+[[regle]]
+de = "sirop-d-erable"
+vers = "miel"
+confiance = 0.8
+consequence = "Goût de miel au lieu de l'érable."
+
+[[regle]]
+de = "miel"
+vers = "sirop-d-erable"
+confiance = 0.8
+consequence = "Goût d'érable ; convient à un régime vegan."
+
+[[regle]]
+de = "sucre-vanille"
+vers = "extrait-de-vanille"
+ratio = 1
+unite_de = "sachet"
+unite_vers = "c. à café"
+confiance = 0.85
+consequence = "Même parfum."
+ajustements = "Ajouter 1 c. à soupe de sucre par sachet remplacé."
+
+[[regle]]
+de = "sucre-vanille"
+vers = "sucre"
+confiance = 0.65
+consequence = "Sans le parfum de vanille."
+
+[[regle]]
+de = "extrait-de-vanille"
+vers = "sucre-vanille"
+ratio = 1
+unite_de = "c. à café"
+unite_vers = "sachet"
+confiance = 0.8
+consequence = "Un peu plus sucré."
+
+[[regle]]
+de = "vanille"
+vers = "extrait-de-vanille"
+ratio = 1
+unite_de = "gousse"
+unite_vers = "c. à café"
+confiance = 0.8
+consequence = "Parfum moins intense, sans les grains noirs."
+
+# ─────────────────────────────────────────────── matières grasses
+
+[[regle]]
+de = "beurre"
+vers = "margarine"
+roles = ["matiere_grasse", "cuisson"]
+techniques_exclues = ["pate_feuilletee"]
+confiance = 0.8
+consequence = "Goût moins beurré."
+
+[[regle]]
+de = "beurre"
+vers = "huile-neutre"
+ratio = 0.8
+roles = ["matiere_grasse"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["pate_feuilletee", "pate_brisee_sablee", "sans_cuisson", "montee_en_neige"]
+confiance = 0.75
+consequence = "Gâteau plus moelleux, sans goût de beurre."
+
+[[regle]]
+de = "beurre"
+vers = "huile-d-olive"
+ratio = 0.8
+roles = ["cuisson", "matiere_grasse"]
+plats = ["entree", "plat", "accompagnement", "sauce"]
+techniques_exclues = ["pate_feuilletee", "pate_brisee_sablee", "patisserie"]
+confiance = 0.8
+consequence = "Goût d'olive."
+
+[[regle]]
+de = "beurre"
+vers = "huile-neutre"
+ratio = 0.8
+roles = ["cuisson"]
+confiance = 0.85
+consequence = "Moins de goût, ne brûle pas."
+
+[[regle]]
+de = "margarine"
+vers = "beurre"
+confiance = 0.9
+consequence = "Plus de goût."
+
+[[regle]]
+de = "huile"
+vers = "beurre"
+ratio = 1.25
+roles = ["cuisson", "matiere_grasse"]
+techniques_exclues = ["friture", "emulsion"]
+confiance = 0.7
+consequence = "Brûle plus vite : cuire à feu moyen."
+
+[[regle]]
+de = "huile-d-olive"
+vers = "huile-neutre"
+confiance = 0.8
+consequence = "Sans le goût d'olive."
+
+[[regle]]
+de = "huile-neutre"
+vers = "huile-d-olive"
+techniques_exclues = ["friture", "patisserie"]
+confiance = 0.75
+consequence = "Goût d'olive marqué."
+
+[[regle]]
+de = "huile-vegetale"
+vers = "huile-de-tournesol"
+confiance = 0.95
+
+[[regle]]
+de = "huile-vegetale"
+vers = "huile-neutre"
+confiance = 0.95
+
+[[regle]]
+de = "huile-de-tournesol"
+vers = "huile-neutre"
+confiance = 0.95
+
+[[regle]]
+de = "huile-de-tournesol"
+vers = "huile-vegetale"
+confiance = 0.95
+
+[[regle]]
+de = "huile-neutre"
+vers = "huile-de-tournesol"
+confiance = 0.95
+
+[[regle]]
+de = "huile-neutre"
+vers = "huile-vegetale"
+confiance = 0.95
+
+[[regle]]
+de = "huile-d-arachide"
+vers = "huile-de-tournesol"
+confiance = 0.9
+consequence = "Tient un peu moins bien la très haute température."
+
+[[regle]]
+de = "saindoux"
+vers = "beurre"
+roles = ["matiere_grasse", "cuisson"]
+confiance = 0.7
+consequence = "Goût de beurre ; pâte un peu moins friable."
+
+[[regle]]
+de = "saindoux"
+vers = "huile-neutre"
+ratio = 0.8
+roles = ["cuisson"]
+confiance = 0.75
+consequence = "Moins de goût."
+
+# ─────────────────────────────────────────────── produits laitiers
+
+[[regle]]
+de = "creme-fraiche"
+vers = "yaourt-grec"
+techniques_exclues = ["sauce_chaude", "cuisson_longue"]
+confiance = 0.7
+consequence = "Plus acidulé ; tranche s'il bout."
+ajustements = "L'ajouter hors du feu."
+
+[[regle]]
+de = "creme-fraiche"
+vers = "creme-liquide"
+techniques_exclues = ["sans_cuisson"]
+confiance = 0.8
+consequence = "Sauce plus liquide : laisser réduire un peu."
+
+[[regle]]
+de = "creme-liquide"
+vers = "creme-fraiche"
+techniques_exclues = ["montee_en_neige"]
+confiance = 0.8
+consequence = "Plus épais et légèrement acidulé."
+
+[[regle]]
+de = "creme-liquide"
+vers = "lait"
+roles = ["liquide"]
+techniques_exclues = ["montee_en_neige"]
+confiance = 0.65
+consequence = "Moins onctueux."
+ajustements = "Ajouter une noix de beurre par 10 cl."
+
+[[regle]]
+de = "creme-aigre"
+vers = "creme-fraiche"
+confiance = 0.85
+consequence = "Moins acide."
+
+[[regle]]
+de = "creme-aigre"
+vers = "yaourt-grec"
+confiance = 0.85
+consequence = "Un peu plus épais."
+
+[[regle]]
+de = "lait"
+vers = "lait-de-soja"
+confiance = 0.8
+consequence = "Goût légèrement différent ; sans lactose."
+
+[[regle]]
+de = "lait"
+vers = "lait-de-riz"
+confiance = 0.7
+consequence = "Plus sucré, moins de tenue dans une crème."
+
+[[regle]]
+de = "lait"
+vers = "eau"
+roles = ["liquide"]
+plats = ["plat", "accompagnement"]
+confiance = 0.55
+consequence = "Moins riche."
+
+[[regle]]
+de = "yaourt-nature"
+vers = "fromage-blanc"
+confiance = 0.85
+consequence = "Un peu plus épais."
+
+[[regle]]
+de = "yaourt"
+vers = "fromage-blanc"
+confiance = 0.8
+consequence = "Un peu plus épais."
+
+[[regle]]
+de = "fromage-blanc"
+vers = "yaourt-grec"
+confiance = 0.85
+consequence = "Un peu plus acidulé."
+
+[[regle]]
+de = "yaourt-grec"
+vers = "fromage-blanc"
+confiance = 0.85
+consequence = "Un peu plus liquide."
+
+[[regle]]
+de = "ricotta"
+vers = "fromage-blanc"
+confiance = 0.75
+consequence = "Plus humide et plus acidulé."
+ajustements = "Égoutter le fromage blanc 30 min dans une passoire."
+
+[[regle]]
+de = "mascarpone"
+vers = "ricotta"
+roles = ["garniture", "principal", "matiere_grasse"]
+confiance = 0.6
+consequence = "Plus léger, moins onctueux."
+
+[[regle]]
+de = "parmesan"
+vers = "pecorino"
+confiance = 0.85
+consequence = "Plus salé et plus fort."
+
+[[regle]]
+de = "pecorino"
+vers = "parmesan"
+confiance = 0.85
+consequence = "Plus doux."
+
+[[regle]]
+de = "emmental"
+vers = "fromage-gruyere"
+confiance = 0.9
+consequence = "Un peu plus de goût."
+
+[[regle]]
+de = "fromage-gruyere"
+vers = "emmental"
+confiance = 0.9
+consequence = "Un peu plus doux."
+
+[[regle]]
+de = "mozzarella"
+vers = "emmental"
+roles = ["garniture"]
+plats = ["plat", "entree"]
+confiance = 0.6
+consequence = "Gratine davantage, plus de goût, moins filant."
+
+# ─────────────────────────────────────────────── œufs
+
+[[regle]]
+de = "oeuf"
+vers = "compote-de-pomme"
+ratio = 60
+unite_vers = "g"
+roles = ["liant"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["montee_en_neige"]
+confiance = 0.65
+consequence = "Gâteau plus dense et plus humide."
+
+[[regle]]
+de = "oeuf"
+vers = "banane"
+ratio = 60
+unite_vers = "g"
+roles = ["liant"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["montee_en_neige"]
+confiance = 0.6
+consequence = "Goût de banane, gâteau plus dense."
+ajustements = "Écraser la banane bien mûre."
+
+[[regle]]
+de = "oeuf"
+vers = "graine de lin"
+ratio = 1
+unite_vers = "c. à soupe"
+roles = ["liant"]
+techniques_exclues = ["montee_en_neige"]
+confiance = 0.65
+consequence = "Lie bien, ne fait pas lever ; goût légèrement de noisette."
+ajustements = "Mélanger 1 c. à soupe de lin moulu avec 3 c. à soupe d'eau, laisser gonfler 10 min."
+
+[[regle]]
+de = "oeuf"
+vers = "yaourt"
+ratio = 60
+unite_vers = "g"
+roles = ["liant"]
+plats = ["dessert", "gouter"]
+confiance = 0.6
+consequence = "Gâteau plus moelleux et plus dense."
+
+[[regle]]
+de = "blanc-d-oeuf"
+vers = "aquafaba"
+ratio = 30
+unite_vers = "ml"
+roles = ["levant", "liant"]
+confiance = 0.7
+consequence = "Monte moins ferme ; convient à un régime vegan."
+ajustements = "Utiliser le jus d'une conserve de pois chiches, bien froid."
+
+[[regle]]
+de = "jaune-d-oeuf"
+vers = "oeuf"
+ratio = 0.5
+roles = ["liant", "matiere_grasse"]
+confiance = 0.65
+consequence = "Moins riche, plus liquide."
+
+# ─────────────────────────────────────────────── levants, épaississants, gélifiants
+
+[[regle]]
+de = "levure-chimique"
+vers = "bicarbonate-de-soude"
+ratio = 0.5
+unite_de = "sachet"
+unite_vers = "c. à café"
+roles = ["levant"]
+confiance = 0.7
+consequence = "Lève bien s'il y a un ingrédient acide."
+ajustements = "Ajouter 1 c. à soupe de jus de citron ou de yaourt."
+
+[[regle]]
+de = "farine"
+vers = "fecule-de-mais"
+ratio = 0.5
+roles = ["epaississant"]
+confiance = 0.8
+consequence = "Sauce plus brillante, épaissit plus vite."
+ajustements = "Délayer à froid avant de l'ajouter."
+
+[[regle]]
+de = "fecule-de-mais"
+vers = "farine"
+ratio = 2
+roles = ["epaississant"]
+confiance = 0.75
+consequence = "Sauce moins brillante."
+ajustements = "Cuire 2 minutes de plus pour enlever le goût de farine."
+
+[[regle]]
+de = "fecule-de-mais"
+vers = "fecule-de-pomme-de-terre"
+confiance = 0.9
+
+[[regle]]
+de = "fecule-de-pomme-de-terre"
+vers = "fecule-de-mais"
+confiance = 0.9
+
+[[regle]]
+de = "farine"
+vers = "farine-de-riz"
+roles = ["epaississant"]
+confiance = 0.8
+consequence = "Sans gluten."
+
+[[regle]]
+de = "farine"
+vers = "farine-de-riz"
+roles = ["structure"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["pate_levee", "pate_feuilletee", "pate_brisee_sablee"]
+confiance = 0.55
+consequence = "Sans gluten, mais plus friable et plus sec."
+
+[[regle]]
+de = "farine"
+vers = "poudre-d-amande"
+part_max = 0.3
+roles = ["structure"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["pate_levee", "pate_feuilletee"]
+confiance = 0.7
+consequence = "Plus moelleux, goût d'amande."
+
+[[regle]]
+de = "farine"
+vers = "courgette"
+ratio = 1.2
+part_max = 0.5
+roles = ["structure"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["pate_levee", "pate_feuilletee", "pate_brisee_sablee"]
+confiance = 0.55
+consequence = "Gâteau plus humide et plus dense, plus léger en calories."
+ajustements = "Râper finement la courgette et bien l'égoutter."
+
+[[regle]]
+de = "gelatine"
+vers = "agar-agar"
+ratio = 0.25
+unite_de = "feuille"
+unite_vers = "g"
+confiance = 0.7
+consequence = "Texture plus ferme et plus cassante ; d'origine végétale."
+ajustements = "Faire bouillir 2 minutes dans le liquide."
+
+[[regle]]
+de = "chapelure"
+vers = "flocon-d-avoine"
+roles = ["liant", "garniture"]
+confiance = 0.65
+consequence = "Plus rustique."
+ajustements = "Mixer grossièrement les flocons."
+
+[[regle]]
+de = "chapelure"
+vers = "pain-de-mie"
+ratio = 1.5
+roles = ["liant"]
+confiance = 0.7
+consequence = "Farce plus moelleuse."
+ajustements = "Émietter le pain de mie (ou le sécher au four pour une panure)."
+
+# ─────────────────────────────────────────────── acidité et aromates
+
+[[regle]]
+de = "jus-de-citron"
+vers = "jus-de-citron-vert"
+confiance = 0.85
+consequence = "Parfum de citron vert."
+
+[[regle]]
+de = "jus-de-citron-vert"
+vers = "jus-de-citron"
+confiance = 0.85
+consequence = "Parfum de citron jaune."
+
+[[regle]]
+de = "jus-de-citron"
+vers = "vinaigre"
+ratio = 0.5
+roles = ["acidite"]
+plats = ["entree", "plat", "accompagnement", "sauce"]
+confiance = 0.6
+consequence = "Plus piquant, sans le parfum d'agrume."
+
+[[regle]]
+de = "vinaigre-de-vin"
+vers = "jus-de-citron"
+roles = ["acidite"]
+confiance = 0.65
+consequence = "Plus doux, parfum de citron."
+
+[[regle]]
+de = "vinaigre-balsamique"
+vers = "vinaigre-de-vin"
+confiance = 0.6
+consequence = "Moins doux et moins sirupeux."
+ajustements = "Ajouter une pincée de sucre."
+
+[[regle]]
+de = "echalote"
+vers = "oignon"
+confiance = 0.8
+consequence = "Goût plus fort : en mettre un peu moins."
+
+[[regle]]
+de = "ciboulette"
+vers = "oignon-vert"
+confiance = 0.8
+consequence = "Goût d'oignon un peu plus marqué."
+
+[[regle]]
+de = "oignon-vert"
+vers = "ciboulette"
+confiance = 0.8
+consequence = "Plus doux."
+
+[[regle]]
+de = "coriandre-fraiche"
+vers = "persil-plat"
+roles = ["decoration", "arome"]
+confiance = 0.6
+consequence = "Goût très différent, plus neutre."
+
+[[regle]]
+de = "thym"
+vers = "herbes de provence"
+roles = ["arome"]
+confiance = 0.75
+consequence = "Parfum plus complexe."
+
+[[regle]]
+de = "thym"
+vers = "origan"
+roles = ["arome"]
+confiance = 0.65
+consequence = "Parfum différent."
+
+[[regle]]
+de = "origan"
+vers = "thym"
+roles = ["arome"]
+confiance = 0.65
+consequence = "Parfum différent."
+
+[[regle]]
+de = "romarin"
+vers = "thym"
+roles = ["arome"]
+confiance = 0.65
+consequence = "Parfum plus discret."
+
+[[regle]]
+de = "galanga"
+vers = "gingembre"
+roles = ["arome"]
+confiance = 0.65
+consequence = "Moins citronné, plus piquant."
+
+[[regle]]
+de = "combava"
+vers = "citron-vert"
+roles = ["arome"]
+confiance = 0.55
+consequence = "Parfum moins intense."
+ajustements = "Utiliser le zeste."
+
+[[regle]]
+de = "citronnelle"
+vers = "zeste de citron"
+roles = ["arome"]
+confiance = 0.6
+consequence = "Parfum plus simple."
+
+[[regle]]
+de = "sauce-poisson"
+vers = "sauce-soja"
+roles = ["assaisonnement", "arome"]
+confiance = 0.6
+consequence = "Moins iodé ; convient aux végétariens."
+
+[[regle]]
+de = "creme-de-coco"
+vers = "lait-de-coco"
+confiance = 0.75
+consequence = "Plus liquide : laisser réduire."
+
+[[regle]]
+de = "lait-de-coco"
+vers = "creme-de-coco"
+ratio = 0.5
+confiance = 0.75
+consequence = "Plus riche."
+ajustements = "Compléter avec autant d'eau."
+
+# ─────────────────────────────────────────────── bouillons, vins
+
+[[regle]]
+de = "bouillon-de-poulet"
+vers = "bouillon-de-legume"
+confiance = 0.8
+consequence = "Goût plus léger ; végétarien."
+
+[[regle]]
+de = "bouillon-de-boeuf"
+vers = "bouillon-de-legume"
+confiance = 0.75
+consequence = "Goût plus léger ; végétarien."
+
+[[regle]]
+de = "bouillon-de-viande"
+vers = "bouillon-de-legume"
+confiance = 0.75
+consequence = "Goût plus léger ; végétarien."
+
+[[regle]]
+de = "bouillon-de-boeuf"
+vers = "bouillon-de-viande"
+confiance = 0.9
+
+[[regle]]
+de = "bouillon-de-viande"
+vers = "bouillon-de-boeuf"
+confiance = 0.9
+
+[[regle]]
+de = "bouillon-de-legume"
+vers = "bouillon-de-poulet"
+confiance = 0.8
+consequence = "Plus de goût."
+
+[[regle]]
+de = "bouillon-de-poulet"
+vers = "bouillon-de-viande"
+confiance = 0.8
+consequence = "Goût plus corsé."
+
+[[regle]]
+de = "vin-blanc"
+vers = "bouillon-de-legume"
+roles = ["liquide"]
+plats = ["plat", "sauce", "entree"]
+confiance = 0.65
+consequence = "Moins d'acidité ; sans alcool."
+ajustements = "Ajouter 1 c. à café de jus de citron ou de vinaigre."
+
+[[regle]]
+de = "vin-blanc-sec"
+vers = "vin-blanc"
+confiance = 0.9
+consequence = "Peut être un peu plus doux."
+
+[[regle]]
+de = "vin-blanc"
+vers = "vin-blanc-sec"
+confiance = 0.95
+
+[[regle]]
+de = "vin-rouge"
+vers = "bouillon-de-boeuf"
+roles = ["liquide"]
+plats = ["plat", "sauce"]
+confiance = 0.6
+consequence = "Sauce moins corsée ; sans alcool."
+ajustements = "Ajouter 1 c. à soupe de vinaigre de vin."
+
+[[regle]]
+de = "cognac"
+vers = "rhum"
+roles = ["arome"]
+confiance = 0.65
+consequence = "Parfum différent."
+
+# ─────────────────────────────────────────────── viandes et garnitures
+
+[[regle]]
+de = "lardon"
+vers = "lard-fume"
+confiance = 0.9
+ajustements = "Couper en dés."
+
+[[regle]]
+de = "lard-fume"
+vers = "lardon"
+confiance = 0.9
+
+[[regle]]
+de = "lardon"
+vers = "bacon"
+confiance = 0.85
+consequence = "Plus fin et un peu plus salé."
+
+[[regle]]
+de = "bacon"
+vers = "lardon"
+confiance = 0.85
+
+[[regle]]
+de = "lardon"
+vers = "pancetta"
+confiance = 0.9
+
+[[regle]]
+de = "pancetta"
+vers = "lardon"
+confiance = 0.85
+consequence = "Plus fumé."
+
+[[regle]]
+de = "lardon"
+vers = "jambon"
+roles = ["garniture"]
+confiance = 0.7
+consequence = "Moins fumé et moins gras."
+
+[[regle]]
+de = "lardon"
+vers = "tofu-fume"
+roles = ["garniture"]
+confiance = 0.6
+consequence = "Version végétarienne, moins grasse."
+ajustements = "Couper en dés et faire dorer à la poêle avec un peu d'huile."
+
+[[regle]]
+de = "poulet"
+vers = "dinde"
+confiance = 0.8
+consequence = "Un peu plus sec : éviter de trop cuire."
+
+# ─────────────────────────────────────────────── légumes
+
+[[regle]]
+de = "courgette"
+vers = "aubergine"
+roles = ["garniture", "principal"]
+plats = ["plat", "accompagnement"]
+confiance = 0.6
+consequence = "Plus fondant, absorbe plus d'huile."
+
+[[regle]]
+de = "epinard"
+vers = "blette"
+confiance = 0.75
+consequence = "Goût un peu plus doux ; côtes plus fermes."
+ajustements = "Utiliser surtout les feuilles."
+
+[[regle]]
+de = "poireau"
+vers = "oignon"
+ratio = 0.5
+roles = ["arome", "garniture"]
+confiance = 0.6
+consequence = "Goût plus marqué."
+
+[[regle]]
+de = "concentre-de-tomate"
+vers = "puree-de-tomate"
+ratio = 3
+confiance = 0.7
+consequence = "Moins concentré : laisser réduire plus longtemps."
+
+[[regle]]
+de = "puree-de-tomate"
+vers = "concentre-de-tomate"
+ratio = 0.33
+confiance = 0.7
+ajustements = "Compléter avec de l'eau (2 volumes pour 1 de concentré)."
+
+[[regle]]
+de = "pomme-de-terre"
+vers = "patate-douce"
+roles = ["principal", "garniture"]
+plats = ["plat", "accompagnement"]
+techniques_exclues = ["friture"]
+confiance = 0.6
+consequence = "Plus sucré, cuit plus vite."
+
+# ─────────────────────────────────────────────── chocolat, fruits secs
+
+[[regle]]
+de = "chocolat-noir"
+vers = "cacao"
+ratio = 0.4
+roles = ["arome", "principal"]
+plats = ["dessert", "gouter"]
+techniques_exclues = ["confiserie", "sans_cuisson"]
+confiance = 0.6
+consequence = "Moins fondant."
+ajustements = "Ajouter 30 g de beurre et 30 g de sucre pour 100 g de chocolat remplacé."
+
+[[regle]]
+de = "chocolat-au-lait"
+vers = "chocolat-noir"
+confiance = 0.8
+consequence = "Plus amer."
+
+[[regle]]
+de = "chocolat-noir"
+vers = "chocolat-au-lait"
+techniques_exclues = ["confiserie"]
+confiance = 0.75
+consequence = "Plus sucré et moins intense : réduire un peu le sucre."
+
+[[regle]]
+de = "poudre-d-amande"
+vers = "poudre-de-noisette"
+confiance = 0.85
+consequence = "Goût de noisette."
+
+[[regle]]
+de = "amande"
+vers = "noisette"
+roles = ["garniture", "decoration"]
+confiance = 0.8
+consequence = "Goût de noisette."
+
+[[regle]]
+de = "noix"
+vers = "noisette"
+roles = ["garniture", "decoration"]
+confiance = 0.75
+consequence = "Plus doux."
+
+[[regle]]
+de = "noisette"
+vers = "noix"
+roles = ["garniture", "decoration"]
+confiance = 0.75
+consequence = "Plus amer."
+
+[[regle]]
+de = "pignon-de-pin"
+vers = "amande"
+roles = ["garniture", "arome"]
+confiance = 0.65
+consequence = "Goût moins résineux."
+ajustements = "Concasser les amandes."

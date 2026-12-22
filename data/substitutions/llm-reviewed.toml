@@ -1,0 +1,27 @@
+# Propositions du LLM relues avec `popote substitutes review`.
+# Généré automatiquement : modifier via la page de relecture.
+
+[[regle]]
+de = "agneau"
+vers = "carre-d-agneau"
+ratio = 1.0
+roles = ["principal"]
+plats = ["plat"]
+confiance = 0.95
+consequence = "Même viande, juste la découpe change."
+niveau = 2
+statut = "approved"
+origine = "llm"
+note = "Proposé pour « agneau » (8 recettes)."
+
+[[regle]]
+de = "ail"
+vers = "poudre-d-ail"
+ratio = 0.33
+roles = ["arome"]
+confiance = 0.85
+consequence = "Goût plus concentré et moins piquant."
+niveau = 2
+statut = "approved"
+origine = "llm"
+note = "Proposé pour « ail » (332 recettes)."
