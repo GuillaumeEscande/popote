@@ -10,8 +10,12 @@ use anyhow::{Context, Result};
 use popote_core::text::{ingredient_key, normalize, singularize_fr, slugify};
 use rusqlite::{Connection, OptionalExtension, params};
 
+pub mod snapshot;
 pub mod substitutions;
 
+pub use snapshot::{
+    BrowsePage, BrowseQuery, Count, DictionaryEntry, Facet, Facets, RecipeCard, SNAPSHOT_VERSION, Sort,
+};
 pub use substitutions::{ProposalSubject, RuleFilter, RuleRow, RuleStatus};
 
 const SCHEMA: &str = r#"
@@ -151,7 +155,15 @@ pub struct RecipeFull {
     pub id: String,
     pub item_key: String,
     pub title: String,
+    pub description: Option<String>,
     pub cook: String,
+    pub servings: Option<u32>,
+    pub prep_min: Option<u32>,
+    pub cook_min: Option<u32>,
+    pub difficulty: Option<String>,
+    pub author: Option<String>,
+    pub attribution: Option<String>,
+    pub tags: Vec<String>,
     pub source: String,
     pub source_url: Option<String>,
     pub license: String,
@@ -293,6 +305,11 @@ impl Catalog {
             Some(id) => id.clone(),
             None => slugify(&singularize_words(&ingredient_key(text))),
         };
+        self.family_of(&base)
+    }
+
+    /// Family of an ingredient id: itself and its varieties.
+    pub fn family_of(&self, base: &str) -> Result<Vec<String>> {
         if base.is_empty() {
             return Ok(vec![]);
         }
@@ -545,7 +562,9 @@ impl Catalog {
         let base = conn
             .query_row(
                 "SELECT id, title, cook, source, source_url, license, quality, item_key, course,
-                        techniques FROM recipes
+                        techniques, description, servings, prep_min, cook_min, difficulty, author,
+                        attribution
+                 FROM recipes
                  WHERE (id = ?1 OR item_key = ?1) AND deleted = 0",
                 [id],
                 |r| {
@@ -560,6 +579,14 @@ impl Catalog {
                         item_key: r.get(7)?,
                         course: r.get(8)?,
                         techniques: json_list(r.get::<_, Option<String>>(9)?),
+                        description: r.get(10)?,
+                        servings: r.get(11)?,
+                        prep_min: r.get(12)?,
+                        cook_min: r.get(13)?,
+                        difficulty: r.get(14)?,
+                        author: r.get(15)?,
+                        attribution: r.get(16)?,
+                        tags: vec![],
                         ingredients: vec![],
                     })
                 },
@@ -589,6 +616,10 @@ impl Catalog {
                     cook_names: json_list(r.get::<_, Option<String>>(6)?),
                 })
             })?
+            .collect::<rusqlite::Result<_>>()?;
+        full.tags = conn
+            .prepare("SELECT tag FROM recipe_tags WHERE recipe_id = ?1 ORDER BY tag")?
+            .query_map([&full.id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Some(full))
     }
@@ -642,7 +673,7 @@ impl Catalog {
             .collect::<rusqlite::Result<_>>()?;
         let mut ing = conn.prepare(
             "SELECT ingredient_id, optional, quantity, unit, role FROM recipe_ingredients
-             WHERE recipe_id = ?1",
+             WHERE recipe_id = ?1 ORDER BY ingredient_id",
         )?;
         let mut out = Vec::with_capacity(heads.len());
         for (id, title, quality, course, techniques) in heads {
@@ -895,7 +926,47 @@ impl Catalog {
         Ok(())
     }
 
-    /// Write a compact, standalone copy of the catalog (snapshot for the API).
+    /// Plain copy of the catalog.
+    pub fn copy_to(&self, out: &Path) -> Result<()> {
+        self.conn()
+            .execute("VACUUM INTO ?1", [out.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Duplicate recipes until there are about `wanted` of them, with a
+    /// slightly different quality each. For load tests only.
+    pub fn inflate(&self, wanted: u64) -> Result<u64> {
+        let conn = self.conn();
+        let live = "SELECT COUNT(*) FROM recipes WHERE deleted = 0";
+        let n: i64 = conn.query_row(live, [], |r| r.get(0))?;
+        let copies = (wanted as i64 / n.max(1) - 1).max(0);
+        conn.execute_batch(&format!(
+            "BEGIN;
+             CREATE TEMP TABLE c AS WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < {copies})
+               SELECT i FROM k WHERE {copies} > 0;
+             INSERT INTO recipes (id, item_key, title, title_norm, description, cook, servings, prep_min,
+                 cook_min, difficulty, course, quality, author, source, source_url, license, attribution,
+                 version, deleted, techniques)
+               SELECT id || '-x' || i, item_key || '-x' || i, title, title_norm, description, cook, servings,
+                 prep_min, cook_min, difficulty, course, quality * (0.8 + (abs(random()) % 200) / 1000.0),
+                 author, source, source_url, license, attribution, version, 0, techniques
+               FROM c CROSS JOIN recipes WHERE deleted = 0 AND id NOT GLOB '*-x[0-9]*';
+             INSERT INTO recipe_ingredients (recipe_id, ingredient_id, quantity, unit, optional, role, cook_names)
+               SELECT recipe_id || '-x' || i, ingredient_id, quantity, unit, optional, role, cook_names
+               FROM c CROSS JOIN recipe_ingredients WHERE recipe_id NOT GLOB '*-x[0-9]*';
+             INSERT INTO recipe_tags
+               SELECT recipe_id || '-x' || i, tag FROM c CROSS JOIN recipe_tags WHERE recipe_id NOT GLOB '*-x[0-9]*';
+             INSERT INTO recipes_fts (recipe_id, title, ingredients, tags)
+               SELECT recipe_id || '-x' || i, title, ingredients, tags
+               FROM c CROSS JOIN (SELECT * FROM recipes_fts) WHERE recipe_id NOT GLOB '*-x[0-9]*';
+             DROP TABLE c;
+             COMMIT;"
+        ))?;
+        Ok(conn.query_row(live, [], |r| r.get::<_, i64>(0))? as u64)
+    }
+
+    /// Write a compact, standalone copy of the catalog, with the indexes the
+    /// API needs (see [`snapshot`]).
     pub fn export(&self, out: &Path) -> Result<()> {
         if out.exists() {
             std::fs::remove_file(out)?;
@@ -906,10 +977,9 @@ impl Catalog {
         self.conn()
             .execute("VACUUM INTO ?1", [out.to_string_lossy()])?;
         // Only reviewed, approved rules are published (D12).
-        let snap = Connection::open(out)?;
+        let mut snap = Connection::open(out)?;
         snap.execute("DELETE FROM substitutions WHERE status <> 'approved'", [])?;
-        snap.execute_batch("VACUUM")?;
-        Ok(())
+        snapshot::build(&mut snap, &self.knowledge()?, &self.pantry()?)
     }
 }
 

@@ -515,6 +515,92 @@ pub fn check(cook: &str) -> Result<(), Vec<String>> {
     Ok(())
 }
 
+/// One piece of a step, ready to be displayed by a user interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepItem {
+    Text(String),
+    Ingredient {
+        name: String,
+        quantity: Option<f64>,
+        unit: Option<String>,
+    },
+    Timer {
+        minutes: f64,
+    },
+}
+
+/// Body of a `.cook` text: notes (`> …`) and steps.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Body {
+    pub notes: Vec<String>,
+    pub steps: Vec<Vec<StepItem>>,
+}
+
+/// Parse the body of a Cooklang text with the reference parser.
+pub fn parse_body(cook: &str) -> Result<Body, Vec<String>> {
+    use cooklang::{Content, Item, Value};
+    let number = |v: &Value| match v {
+        Value::Number(n) => Some(n.value()),
+        Value::Range { start, .. } => Some(start.value()),
+        Value::Text(_) => None,
+    };
+    let result = parser().parse(cook);
+    let Some(recipe) = result.output() else {
+        return Err(result
+            .report()
+            .errors()
+            .map(|e| format!("cooklang: {e}"))
+            .collect());
+    };
+    let mut body = Body::default();
+    for content in recipe.sections.iter().flat_map(|s| &s.content) {
+        let step = match content {
+            Content::Text(t) => {
+                body.notes.push(t.trim().to_string());
+                continue;
+            }
+            Content::Step(step) => step,
+        };
+        let items = step
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text { value } => Some(StepItem::Text(value.clone())),
+                Item::Ingredient { index } => {
+                    let i = &recipe.ingredients[*index];
+                    Some(StepItem::Ingredient {
+                        name: i.display_name().into_owned(),
+                        quantity: i.quantity.as_ref().and_then(|q| number(q.value())),
+                        unit: i
+                            .quantity
+                            .as_ref()
+                            .and_then(|q| q.unit().map(str::to_string)),
+                    })
+                }
+                Item::Timer { index } => {
+                    let q = recipe.timers[*index].quantity.as_ref()?;
+                    let factor = match q.unit().unwrap_or("minutes") {
+                        u if u.starts_with('h') => 60.0,
+                        u if u.starts_with('s') => 1.0 / 60.0,
+                        _ => 1.0,
+                    };
+                    Some(StepItem::Timer {
+                        minutes: number(q.value())? * factor,
+                    })
+                }
+                Item::Cookware { index } => Some(StepItem::Text(
+                    recipe.cookware[*index].display_name().to_string(),
+                )),
+                Item::InlineQuantity { index } => Some(StepItem::Text(
+                    recipe.inline_quantities[*index].to_string(),
+                )),
+            })
+            .collect();
+        body.steps.push(items);
+    }
+    Ok(body)
+}
+
 pub fn fmt_num(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
         format!("{}", v.round() as i64)
@@ -684,6 +770,24 @@ mod tests {
         assert!(cook.contains("@œufs{3}"), "{cook}");
         assert!(cook.contains("~{3%minutes}"), "{cook}");
         assert!(cook.contains("title: \"Galette complète\""));
+    }
+
+    #[test]
+    fn body_is_structured_for_display() {
+        let cook = render(&galette(), &prov()).expect("valid");
+        let cook = cook.replacen("---\n\n", "---\n\n> Adaptée : essai.\n\n", 1);
+        let body = parse_body(&cook).unwrap();
+        assert_eq!(body.notes, vec!["Adaptée : essai.".to_string()]);
+        assert_eq!(body.steps.len(), 2);
+        assert_eq!(
+            body.steps[0][1],
+            StepItem::Ingredient {
+                name: "farine de sarrasin".into(),
+                quantity: Some(125.0),
+                unit: Some("g".into())
+            }
+        );
+        assert!(body.steps[1].contains(&StepItem::Timer { minutes: 3.0 }));
     }
 
     #[test]

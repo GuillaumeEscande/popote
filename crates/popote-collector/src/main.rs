@@ -4,7 +4,7 @@ mod config;
 mod review;
 mod subst;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use clap::{Parser, Subcommand};
 use popote_catalog::Catalog;
-use popote_core::roll::{RollRequest, roll};
+use popote_query::{AdaptRequest, DiceRequest, Reference, Selection};
 use popote_pipeline::{Context, RunOptions, STAGES, Settings, Translator};
 use popote_sources::{HttpConfig, HttpCtx, Source};
 use popote_store::{PipelineStore, SqliteStore};
@@ -768,7 +768,7 @@ fn show(
     let Some(r) = ctx.catalog.recipe(id)? else {
         bail!("recette `{id}` introuvable (voir `popote list` ou `popote search`)");
     };
-    let diets = subst::parse_diets(diet)?;
+    let diets = popote_query::parse_diets(diet)?;
     println!("━━━ {} ━━━  ({})\n", r.title, r.id);
     println!("{}", r.cook.trim_end());
     println!("\n── Ingrédients indexés ──");
@@ -803,26 +803,18 @@ fn show(
     }
     if !without.is_empty() || !diets.is_empty() {
         println!();
-        let k = ctx.catalog.knowledge()?;
-        let have = if have.is_empty() {
-            None
-        } else {
-            let mut set = BTreeSet::new();
-            for w in have {
-                set.extend(ctx.catalog.lookup_family(&w.replace(['-', '_'], " "))?);
-            }
-            Some(set)
-        };
-        subst::show_adapted(
+        let adapted = popote_query::adapt_recipe(
             &ctx.catalog,
-            &k,
+            &Reference::load(&ctx.catalog)?,
             &r,
-            &subst::AdaptOptions {
+            &AdaptRequest {
                 without: without.to_vec(),
-                have,
+                have: have.to_vec(),
+                pantry: None,
                 diets,
             },
         )?;
+        subst::show_adapted(&r, &adapted, !have.is_empty());
     }
     println!(
         "\nSource : {} — {}",
@@ -890,44 +882,32 @@ fn dice(
     if wanted.is_empty() {
         bail!("indique au moins un ingrédient, ex. `popote roll oeufs jambon`");
     }
-    let diets = subst::parse_diets(&diet)?;
-    let mut have = BTreeSet::new();
-    let mut groups = Vec::new();
-    for w in wanted {
-        let family = ctx.catalog.lookup_family(&w.replace(['-', '_'], " "))?;
-        if family.is_empty() {
-            eprintln!("(ingrédient inconnu ignoré : {w})");
-            continue;
-        }
-        have.extend(family.iter().cloned());
-        groups.push(family.into_iter().collect::<BTreeSet<_>>());
+    let o = popote_query::roll_dice(
+        &ctx.catalog,
+        &Reference::load(&ctx.catalog)?,
+        &DiceRequest {
+            wanted: wanted.to_vec(),
+            pantry: None,
+            diets: popote_query::parse_diets(&diet)?,
+            seed,
+            pool,
+            substitutes,
+            min_confidence: cfg.min_confidence,
+            max_substitutions: cfg.max_per_recipe,
+            selection: Selection::All,
+        },
+    )?;
+    for w in &o.unknown {
+        eprintln!("(ingrédient inconnu ignoré : {w})");
     }
-    if have.is_empty() {
+    if o.understood == 0 {
         bail!("aucun ingrédient reconnu");
     }
-    let pantry = ctx.catalog.pantry()?;
-    let candidates = ctx.catalog.candidates(&have)?;
-    let knowledge = (substitutes || !diets.is_empty())
-        .then(|| ctx.catalog.knowledge().map(Arc::new))
-        .transpose()?;
-    let req = RollRequest {
-        have: have.clone(),
-        groups,
-        pantry,
-        seed,
-        pool,
-        knowledge,
-        min_confidence: cfg.min_confidence,
-        // With a diet but without adaptations, only the diet's replacements.
-        max_substitutions: if substitutes { cfg.max_per_recipe } else { 0 },
-        diets,
-    };
-    let ranked = popote_core::roll::rank(&candidates, &req);
+    let ranked = &o.ranked;
     if explain {
-        let on_dice = popote_core::roll::faces(&ranked, pool).len();
         println!(
-            "Classement (ingrédients demandés utilisés / {} ; les {on_dice} premiers sont sur le dé) :",
-            req.groups.len()
+            "Classement (ingrédients demandés utilisés / {} ; les {} premiers sont sur le dé) :",
+            o.understood, o.faces
         );
         for (i, s) in ranked.iter().take(pool.max(10)).enumerate() {
             println!(
@@ -935,7 +915,7 @@ fn dice(
                 i + 1,
                 popote_llm::truncate(&s.title, 44),
                 s.groups_used,
-                req.groups.len(),
+                o.understood,
                 s.score,
                 s.matched.len(),
                 s.substitutions.len(),
@@ -944,7 +924,7 @@ fn dice(
         }
         println!();
     }
-    let Some(pick) = roll(&candidates, &req) else {
+    let Some(pick) = o.winner() else {
         println!(
             "🎲 Aucune recette avec {}… essaie autre chose !",
             wanted.join(", ")
@@ -988,7 +968,7 @@ fn dice(
     } else {
         println!("     🛒 à acheter : {}", names(&pick.missing)?);
     }
-    let others: Vec<String> = popote_core::roll::faces(&ranked, pool)
+    let others: Vec<String> = ranked[..o.faces]
         .iter()
         .filter(|s| s.recipe_id != pick.recipe_id)
         .take(3)

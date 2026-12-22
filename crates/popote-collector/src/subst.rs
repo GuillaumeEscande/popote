@@ -2,16 +2,14 @@
 //! (Phase 8). The logic is in `popote_core::substitute`; this module only
 //! reads and writes files and prints.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
 use popote_catalog::substitutions::RuleFilter;
 use popote_catalog::{Catalog, RecipeFull, RuleRow, RuleStatus};
-use popote_core::substitute::{
-    Alternative, Choice, Diet, Knowledge, Need, Query, RecipeContext, Rule, adapt, alternatives,
-};
+use popote_core::substitute::{Alternative, Rule};
 use popote_core::{Role, Technique};
+use popote_query::{Action, Adaptation};
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------- rule files
@@ -298,149 +296,42 @@ fn alt_line(a: &Alternative) -> String {
     s
 }
 
-pub struct AdaptOptions {
-    /// Words typed after `--without` (`glucose`, `oeufs`).
-    pub without: Vec<String>,
-    /// What the user has (`None`: every known alternative).
-    pub have: Option<BTreeSet<String>>,
-    pub diets: BTreeSet<Diet>,
-}
-
-/// Recipe ingredients matching a word: the word's family, or the name.
-fn matches_word(catalog: &Catalog, row_id: &str, row_name: &str, word: &str) -> Result<bool> {
-    let fam = catalog.lookup_family(&word.replace(['-', '_'], " "))?;
-    if fam.iter().any(|f| f == row_id) {
-        return Ok(true);
-    }
-    let w = popote_core::text::normalize(&word.replace(['-', '_'], " "));
-    let n = popote_core::text::normalize(row_name);
-    Ok(!w.is_empty() && (n == w || n.split(' ').any(|x| x == w || popote_core::text::singularize_fr(x) == popote_core::text::singularize_fr(&w))))
-}
-
-/// Print the alternatives and the adapted recipe (decision D14: computed
-/// when displayed, never stored).
-pub fn show_adapted(
-    catalog: &Catalog,
-    k: &Knowledge,
-    r: &RecipeFull,
-    opts: &AdaptOptions,
-) -> Result<()> {
-    let ctx = RecipeContext {
-        course: r.course.clone(),
-        techniques: r
-            .techniques
-            .iter()
-            .filter_map(|t| Technique::parse(t))
-            .collect(),
-    };
-    let available = opts.have.as_ref().map(|h| {
-        let mut a = h.clone();
-        a.extend(catalog.pantry().unwrap_or_default());
-        a
-    });
-    // `--without oeufs` excludes the whole family (no egg yolk for eggs).
-    let mut excluded = BTreeSet::new();
-    for w in &opts.without {
-        excluded.extend(catalog.lookup_family(&w.replace(['-', '_'], " "))?);
-    }
-    let mut choices = Vec::new();
-    let mut unknown_words: Vec<&String> = opts.without.iter().collect();
+/// Print the alternatives and the adapted recipe.
+pub fn show_adapted(r: &RecipeFull, a: &Adaptation, limited: bool) {
     println!("── Adaptation ──");
-    for row in &r.ingredients {
-        let mut reasons = Vec::new();
-        for w in &opts.without {
-            if matches_word(catalog, &row.id, &row.name, w)? {
-                reasons.push(format!("sans {w}"));
-                unknown_words.retain(|x| *x != w);
-            }
-        }
-        let broken = k.violated_diets(&row.id, &opts.diets);
-        for d in &broken {
-            reasons.push(d.as_str().to_string());
-        }
-        if reasons.is_empty() {
-            continue;
-        }
-        let role = row.role.as_deref().and_then(Role::parse);
+    for c in &a.changes {
+        let mut reasons: Vec<String> = c.unwanted.iter().map(|w| format!("sans {w}")).collect();
+        reasons.extend(c.breaks.iter().map(|d| d.as_str().to_string()));
+        let role = c.ingredient.role.as_deref().and_then(Role::parse);
         println!(
             "\n  {} ({}{})",
-            row.name,
+            c.ingredient.name,
             reasons.join(", "),
             role.map(|r| format!(", rôle : {}", r.as_str()))
                 .unwrap_or_default()
         );
-        let cook_names = if row.cook_names.is_empty() {
-            vec![row.name.clone()]
-        } else {
-            row.cook_names.clone()
-        };
-        if row.optional {
-            println!("    ✂️  facultatif : retiré");
-            choices.push(Choice {
-                cook_names,
-                original_name: row.name.clone(),
-                alternative: None,
-                quantity: row.quantity,
-                unit: row.unit.clone(),
-            });
-            continue;
+        match &c.action {
+            Action::Removed => println!("    ✂️  facultatif : retiré"),
+            Action::Stuck => println!(
+                "    ✗ aucune alternative connue{}",
+                if limited { " avec ce que tu as" } else { "" }
+            ),
+            Action::Replaced(alts) => {
+                for (i, a) in alts.iter().take(4).enumerate() {
+                    println!("    {} {}", if i == 0 { "🔁" } else { "  ·" }, alt_line(a));
+                }
+            }
         }
-        let need = Need {
-            ingredient_id: row.id.clone(),
-            quantity: row.quantity,
-            unit: row.unit.clone(),
-            role,
-        };
-        let q = Query {
-            available: available.as_ref(),
-            diets: opts.diets.clone(),
-            full_only: true,
-            excluded: Some(&excluded),
-        };
-        let alts = alternatives(k, &need, &ctx, &q);
-        if alts.is_empty() {
-            println!("    ✗ aucune alternative connue{}", if available.is_some() { " avec ce que tu as" } else { "" });
-            continue;
-        }
-        for (i, a) in alts.iter().take(4).enumerate() {
-            println!("    {} {}", if i == 0 { "🔁" } else { "  ·" }, alt_line(a));
-        }
-        choices.push(Choice {
-            cook_names,
-            original_name: row.name.clone(),
-            alternative: Some(alts[0].clone()),
-            quantity: row.quantity,
-            unit: row.unit.clone(),
-        });
     }
-    for w in unknown_words {
-        println!("\n  (« {w} » n'est pas dans cette recette)");
+    for w in &a.absent {
+        println!("\n  (« {w} » n'est pas dans {})", r.title);
     }
-    if choices.is_empty() {
-        println!("\n  Rien à adapter.");
-        return Ok(());
-    }
-    match adapt(&r.cook, &choices) {
-        Ok(cook) => {
+    match &a.cook {
+        None => println!("\n  Rien à adapter."),
+        Some(Ok(cook)) => {
             println!("\n── Recette adaptée (non enregistrée) ──\n");
             println!("{}", cook.trim_end());
         }
-        Err(errs) => println!("\n  ⚠️ adaptation impossible : {}", errs.join("; ")),
+        Some(Err(errs)) => println!("\n  ⚠️ adaptation impossible : {}", errs.join("; ")),
     }
-    Ok(())
-}
-
-pub fn parse_diets(list: &[String]) -> Result<BTreeSet<Diet>> {
-    list.iter()
-        .flat_map(|s| s.split(','))
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| {
-            Diet::parse(s).with_context(|| {
-                format!(
-                    "régime inconnu `{s}` ; possibles : {}",
-                    Diet::ALL.iter().map(|d| d.as_str()).collect::<Vec<_>>().join(", ")
-                )
-            })
-        })
-        .collect()
 }

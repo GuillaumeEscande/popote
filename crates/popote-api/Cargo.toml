@@ -1,0 +1,26 @@
+[package]
+name = "popote-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
+popote-core = { version = "0.1.0", path = "../popote-core" }
+popote-query = { version = "0.1.0", path = "../popote-query" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br", "set-header", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+utoipa = "6.0.0"
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tower = { version = "0.5.3", features = ["util"] }

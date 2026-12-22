@@ -93,7 +93,12 @@ Popote/
 ├── popote.example.toml        # configuration d'exemple du collecteur
 ├── crates/
 │   ├── popote-core/           # modèle, Cooklang, normalisation des ingrédients, algorithme de tirage
-│   ├── popote-db/             # schéma SQLite, migrations, requêtes
+│   ├── popote-store/          # base du pipeline : étapes, artefacts
+│   ├── popote-catalog/        # catalogue publié et export en lecture seule
+│   ├── popote-sources/        # adaptateurs de sources
+│   ├── popote-llm/            # appels au LLM local
+│   ├── popote-pipeline/       # étapes de traitement
+│   ├── popote-query/          # dé et adaptation de recettes, partagés par la CLI et l'API
 │   ├── popote-collector/      # binaire `popote` : la CLI de collecte
 │   ├── popote-api/            # serveur web
 │   └── popote-ffi/            # liaison de popote-core vers le mobile
@@ -311,50 +316,63 @@ Avec le plafond de 2 000 recettes par base, une base pleine représente donc **e
 
 ## 5. Service 2 — API web
 
-Inspirée de TheMealDB (filtre par ingrédient, endpoint aléatoire), de Spoonacular (ingrédients utilisés / manquants) et de la Cooklang Federation (requêtes par champ). Le contrat OpenAPI est exposé sur `/openapi.json`.
+`popote-api` sert un **export** du catalogue (`popote export`) en lecture seule. SQLite lit sur le disque les seules pages utiles : environ 10 Mo de RAM au repos, quelle que soit la taille de la base.
 
-```
-GET  /v1/recipes?q=&ingredients=&tags=&max_time=&difficulty=&page=&per_page=
-GET  /v1/recipes/{id}                 # JSON structuré + .cook + attribution
-GET  /v1/recipes/{id}.cook            # texte Cooklang brut
-POST /v1/roll                         # le lancer de dé
-GET  /v1/ingredients?q=               # autocomplétion (synonymes inclus)
-GET  /v1/ingredients/{id}
-GET  /v1/tags
-GET  /v1/pantry/default               # placard de base proposé
-
-GET  /v1/sync/manifest                # { version, checksum, taille, date }
-GET  /v1/sync/snapshot                # base SQLite complète (gzip)
-GET  /v1/sync/delta?since=<version>   # ajouts / modifications / suppressions
+```bash
+popote export --out popote.db                   # la base à servir (pas data/popote.db, qui est refusée)
+cargo run --release -p popote-api -- --db popote.db --listen 127.0.0.1:8080
+curl 'http://127.0.0.1:8080/v1/recipes?q=gateau&diets=sans-gluten&max_minutes=60'
+curl -H 'content-type: application/json' -d '{"have":["oeufs","jambon","fromage"]}' http://127.0.0.1:8080/v1/roll
 ```
 
-Exemple de lancer de dé :
-
-```json
-POST /v1/roll
-{
-  "have":   ["oeuf", "jambon", "carotte"],
-  "pantry": ["sel", "poivre", "huile", "beurre", "farine", "lait"],
-  "max_missing": 1,
-  "locked": ["carotte"],
-  "filters": { "max_time": 30, "difficulty": ["facile"] },
-  "seed": 1234
-}
+```
+GET  /v1/recipes?q=&ingredients=&course=&difficulty=&tag=&source=&max_minutes=&diets=&sort=&cursor=&limit=
+GET  /v1/recipes/{id}                 # ingrédients, étapes, minuteurs, source, auteur et licence
+GET  /v1/recipes/{id}?without=&diets=&have=&pantry=   # la même, adaptée
+GET  /v1/recipes/{id}.cook            # texte Cooklang
+POST /v1/roll                         # le dé : { have, pantry?, diets?, seed?, substitutes? }
+GET  /v1/ingredients?q=               # autocomplétion, synonymes inclus
+GET  /v1/pantry                       # placard proposé par défaut
+GET  /v1/facets                       # types de plats, tags, régimes et sources, avec leurs compteurs
+GET  /v1/stats
+GET  /healthz
+GET  /openapi.json                    # le contrat complet
 ```
 
-```json
-{
-  "recipe": { "id": "galette-complete", "title": "Galette complète", "...": "..." },
-  "match": {
-    "used":    ["oeuf", "jambon"],
-    "unused":  ["carotte"],
-    "from_pantry": ["farine", "sel"],
-    "missing": ["farine de sarrasin"],
-    "score": 0.74
-  },
-  "rolls_pool_size": 37
-}
+- **Pagination** : renvoyer dans `cursor` la valeur `next` de la page précédente, avec les mêmes filtres.
+- **Dé partageable** : même saisie, même `seed` et même base donnent le même résultat.
+- **Erreurs** : `{"error": {"code": "introuvable", "message": "…"}}`.
+- **Mise à jour** : copier la nouvelle base sous un autre nom dans le même dossier, puis la renommer. L'API la charge en quelques secondes, sans redémarrage ; un fichier invalide est ignoré et l'ancienne base reste en service.
+- **Régimes** : les allergènes sont estimés automatiquement. Une recette dont un ingrédient n'a pas été vérifié ne passe aucun filtre de régime, mais cela ne remplace pas une vérification en cas d'allergie.
+
+Chaque option de la ligne de commande existe en variable d'environnement (`popote-api --help`) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `POPOTE_DB` | `/data/popote.db` | Base à servir |
+| `POPOTE_LISTEN` | `0.0.0.0:8080` | Adresse d'écoute |
+| `POPOTE_WORKERS` | 4 | Requêtes traitées en même temps |
+| `POPOTE_CACHE_KIB` | 8192 | Cache SQLite de chaque connexion |
+| `POPOTE_RATE_PER_MINUTE` | 240 | Jetons rendus par minute à chaque adresse IP (0 : pas de limite). Une liste en coûte 2, un dé 5, le reste 1 |
+| `POPOTE_RATE_BURST` | 120 | Jetons disponibles d'un coup |
+| `POPOTE_WEB` | aucun (`/web` dans l'image) | Application web compilée, servie à la racine |
+| `POPOTE_TRUSTED_PROXIES` | réseaux privés | Proxys dont l'en-tête `X-Forwarded-For` est cru |
+
+### Application web
+
+Le dé, la recherche, la recette (portions, minuteurs, remplacement d'un ingrédient) et le placard, dans le navigateur, sans compte : les réglages restent dans le navigateur. Vue 3 + Vite + TypeScript, dans [`web/`](web/). L'API la sert à la racine avec `--web web/dist` (déjà fait dans l'image Docker).
+
+```bash
+cd web && npm ci
+npm run dev                 # http://localhost:5173, relaie l'API lancée sur le port 8080
+npm run build               # web/dist
+npm run test:e2e            # compile, puis teste avec Playwright contre la vraie API et une base de test
+npm run api:types           # régénère src/schema.d.ts depuis /openapi.json (API lancée)
 ```
+
+Déploiement sur un NAS avec Docker : [docs/deploiement-nas.md](docs/deploiement-nas.md). Image : `ghcr.io/guillaumeescande/popote-api`.
+
+Prévu avec l'application mobile : les routes de synchronisation (`/v1/sync/manifest`, `/snapshot`, `/delta`).
 
 ---
 

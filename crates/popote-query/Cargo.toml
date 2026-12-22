@@ -1,0 +1,12 @@
+[package]
+name = "popote-query"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+popote-catalog = { version = "0.1.0", path = "../popote-catalog" }
+popote-core = { version = "0.1.0", path = "../popote-core" }
+rand = "0.10.4"
